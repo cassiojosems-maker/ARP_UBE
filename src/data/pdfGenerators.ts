@@ -28,6 +28,7 @@ import {
 } from '../domain/reciboModel';
 import { obterHistoricoExibicaoParcela } from '../domain/parcelaHistorico';
 import { LinhaPendenciaAssociado } from '../domain/pendenciasCadastro';
+import { ResumoExecutivoInadimplencia } from '../domain/painelAnalytics';
 
 const NAVY: [number, number, number] = [15, 39, 68];
 const UBE_GREEN: [number, number, number] = [46, 174, 101];
@@ -1158,4 +1159,217 @@ export function gerarPendenciasCadastroPDF(
 
   doc.save(`Pendencias_Cadastro_Diretoria_${hojeISO()}.pdf`);
 }
+
+/**
+ * Resumo Executivo da Inadimplência (A4 Retrato) para Painel / Diretoria.
+ * LGPD: exibe apenas matrícula, nome literário, exercícios vencidos, saldo e indicador booleano de e-mail —
+ * NUNCA inclui valores de CPF, telefone, endereço ou e-mail pessoal, nem abate créditos pendentes.
+ */
+export function gerarResumoExecutivoInadimplenciaPDF(
+  resumo: ResumoExecutivoInadimplencia,
+  entidade: ConfigEntidade,
+  usuarioEmissor: string
+): void {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+  let y = addHeaderEntidade(
+    doc,
+    entidade,
+    `Resumo Executivo da Inadimplência — Referência ${resumo.exercicioReferencia}`
+  );
+
+  const getLastY = (fallback: number) =>
+    (doc as jsPDF & { lastAutoTable?: { finalY?: number } }).lastAutoTable?.finalY ?? fallback;
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(...SLATE_TEXT);
+  doc.text(
+    `Data-base: ${formatDateBR(resumo.dataEmissaoISO)}   |   Base ativa: ${resumo.ativosTotal} associados   |   Inadimplentes: ${resumo.inadimplentesTotal} (${resumo.taxaInadimplenciaPct}%)`,
+    14,
+    y
+  );
+
+  // 1. Indicadores Consolidados
+  y += 6;
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(...NAVY);
+  doc.text('1. Indicadores Consolidados', 14, y);
+
+  autoTable(doc, {
+    startY: y + 2,
+    margin: { bottom: 18 },
+    head: [['Indicador', 'Posição / Valor']],
+    body: [
+      ['Associados ativos na base', String(resumo.ativosTotal)],
+      ['Associados ativos em dia', `${resumo.emDiaTotal} (${resumo.taxaAdimplenciaPct}%)`],
+      ['Associados ativos inadimplentes', `${resumo.inadimplentesTotal} (${resumo.taxaInadimplenciaPct}%)`],
+      [`Previsto no exercício (${resumo.exercicioReferencia})`, formatBRL(resumo.previstoExercicioCentavos)],
+      [`Recebido no exercício (${resumo.exercicioReferencia})`, formatBRL(resumo.recebidoExercicioCentavos)],
+      [`Saldo a receber no exercício (${resumo.exercicioReferencia})`, formatBRL(resumo.saldoAbertoExercicioCentavos)],
+      ['Saldo em aberto de exercícios anteriores', formatBRL(resumo.dividaExerciciosAnterioresCentavos)],
+      ['Total vencido em aberto', formatBRL(resumo.saldoVencidoTotalCentavos)],
+      ['Total geral em aberto (vencido + a vencer)', formatBRL(resumo.saldoAbertoTotalCentavos)],
+      [
+        'Créditos pendentes de revisão (informativo — não abatido)',
+        formatBRL(resumo.creditosPendentesCentavos),
+      ],
+    ],
+    theme: 'grid',
+    headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8 },
+    bodyStyles: { fontSize: 8, textColor: SLATE_TEXT, cellPadding: 1.6 },
+    columnStyles: {
+      1: { halign: 'right', fontStyle: 'bold', cellWidth: 48 },
+    },
+  });
+
+  // 2. Quadro por Exercício
+  y = getLastY(y + 48) + 7;
+  if (y > 240) {
+    doc.addPage();
+    y = 18;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(...NAVY);
+  doc.text('2. Quadro por Exercício', 14, y);
+
+  autoTable(doc, {
+    startY: y + 2,
+    margin: { bottom: 18 },
+    head: [['Exercício', 'Geradas', 'Isentos', 'Quitadas', 'Vencidas', 'Previsto', 'Recebido', 'Saldo Aberto', '% Receb.']],
+    body:
+      resumo.porExercicio.length > 0
+        ? resumo.porExercicio.map((ex) => [
+            String(ex.exercicio),
+            String(ex.anuidadesCount),
+            String(ex.isentosCount),
+            String(ex.quitadasCount),
+            String(ex.inadimplentesCount),
+            formatBRL(ex.previstoCentavos),
+            formatBRL(ex.recebidoCentavos),
+            formatBRL(ex.saldoAbertoCentavos),
+            `${ex.taxaRecebimentoPct}%`,
+          ])
+        : [['—', '0', '0', '0', '0', 'R$ 0,00', 'R$ 0,00', 'R$ 0,00', '—']],
+    theme: 'grid',
+    headStyles: { fillColor: NAVY, textColor: 255, fontSize: 7.3 },
+    bodyStyles: { fontSize: 7.3, textColor: SLATE_TEXT, cellPadding: 1.5 },
+    columnStyles: {
+      0: { fontStyle: 'bold', cellWidth: 16 },
+      1: { halign: 'right', cellWidth: 14 },
+      2: { halign: 'right', cellWidth: 14 },
+      3: { halign: 'right', cellWidth: 15 },
+      4: { halign: 'right', cellWidth: 15 },
+      5: { halign: 'right' },
+      6: { halign: 'right' },
+      7: { halign: 'right', fontStyle: 'bold' },
+      8: { halign: 'right', cellWidth: 15 },
+    },
+  });
+
+  // 3. Recorrência / Aging da Inadimplência
+  y = getLastY(y + 30) + 7;
+  if (y > 240) {
+    doc.addPage();
+    y = 18;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(...NAVY);
+  doc.text('3. Recorrência da Inadimplência (Associados Ativos)', 14, y);
+
+  const totalAtivosLista = resumo.inadimplentesLista.length;
+  autoTable(doc, {
+    startY: y + 2,
+    margin: { bottom: 18 },
+    head: [['Faixa de Recorrência', 'Associados', '% dos Inadimplentes', 'Saldo Vencido']],
+    body: resumo.faixasAging.map((f) => {
+      const pct =
+        totalAtivosLista > 0 ? Math.round((f.associadosCount / totalAtivosLista) * 100) : 0;
+      return [
+        f.label,
+        String(f.associadosCount),
+        `${pct}%`,
+        formatBRL(f.saldoTotalCentavos),
+      ];
+    }),
+    theme: 'grid',
+    headStyles: { fillColor: NAVY, textColor: 255, fontSize: 8 },
+    bodyStyles: { fontSize: 8, textColor: SLATE_TEXT, cellPadding: 1.6 },
+    columnStyles: {
+      1: { halign: 'right', cellWidth: 26 },
+      2: { halign: 'right', cellWidth: 34 },
+      3: { halign: 'right', fontStyle: 'bold', cellWidth: 38 },
+    },
+  });
+
+  // 4. Relação Consolidada de Associados Inadimplentes
+  y = getLastY(y + 28) + 7;
+  if (y > 238) {
+    doc.addPage();
+    y = 18;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(10);
+  doc.setTextColor(...NAVY);
+  doc.text('4. Relação Consolidada de Associados Ativos Inadimplentes', 14, y);
+
+  const totalSaldoAtivos = resumo.inadimplentesLista.reduce(
+    (acc, item) => acc + item.saldoTotalCentavos,
+    0
+  );
+
+  autoTable(doc, {
+    startY: y + 2,
+    margin: { bottom: 18 },
+    head: [['Matrícula', 'Nome Literário', 'Exercícios Vencidos', 'E-mail Cadastrado', 'Saldo Vencido']],
+    body:
+      resumo.inadimplentesLista.length > 0
+        ? resumo.inadimplentesLista.map((item) => [
+            item.matricula,
+            item.nomeLiterario,
+            item.exercicios.join(', '),
+            item.possuiEmail ? 'Sim' : 'Não',
+            formatBRL(item.saldoTotalCentavos),
+          ])
+        : [['—', 'Nenhum associado ativo inadimplente na data-base', '—', '—', 'R$ 0,00']],
+    foot: [
+      [
+        '',
+        `Total (${resumo.inadimplentesLista.length} associados ativos)`,
+        '',
+        '',
+        formatBRL(totalSaldoAtivos),
+      ],
+    ],
+    theme: 'grid',
+    headStyles: { fillColor: NAVY, textColor: 255, fontSize: 7.8 },
+    footStyles: { fillColor: [241, 245, 249], textColor: NAVY, fontStyle: 'bold', fontSize: 8 },
+    bodyStyles: { fontSize: 7.6, textColor: SLATE_TEXT, cellPadding: 1.5 },
+    columnStyles: {
+      0: { cellWidth: 22, fontStyle: 'bold' },
+      2: { cellWidth: 36 },
+      3: { cellWidth: 26, halign: 'center' },
+      4: { cellWidth: 32, halign: 'right', fontStyle: 'bold' },
+    },
+  });
+
+  const pageCount = doc.getNumberOfPages();
+  for (let p = 1; p <= pageCount; p++) {
+    doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.2);
+    doc.setTextColor(...MUTED);
+    doc.text(
+      `LGPD (art. 6º, III): relatório executivo sem CPF, telefone, endereço ou e-mail pessoal · Emitido em ${agoraFormatadoBR()} por ${usuarioEmissor}`,
+      14,
+      289
+    );
+    doc.text(`Página ${p} de ${pageCount}`, 196, 289, { align: 'right' });
+  }
+
+  doc.save(`Resumo_Executivo_Inadimplencia_${resumo.exercicioReferencia}_${hojeISO()}.pdf`);
+}
+
 

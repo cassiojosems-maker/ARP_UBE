@@ -1,5 +1,6 @@
-import { Anuidade, Associado, Lancamento, Parcela } from './types';
+import { Anuidade, Associado, CreditoAssociado, Lancamento, Parcela } from './types';
 import { calcularStatusAnuidade, isAssociadoInadimplente } from './anuidadeRules';
+import { resumirCreditosPendentes } from './creditoRules';
 import { normalizeName } from './formatters';
 
 export const MESES_CURTOS = [
@@ -396,4 +397,237 @@ export function calcularProporcaoAdimplencia(params: {
     fatias,
   };
 }
+
+export interface ResumoInadimplenciaPorExercicio {
+  exercicio: number;
+  anuidadesCount: number;
+  isentosCount: number;
+  quitadasCount: number;
+  inadimplentesCount: number;
+  previstoCentavos: number;
+  recebidoCentavos: number;
+  saldoAbertoCentavos: number;
+  taxaRecebimentoPct: number;
+}
+
+export interface FaixaAgingInadimplencia {
+  id: '1_exercicio' | '2_exercicios' | '3_ou_mais';
+  label: string;
+  associadosCount: number;
+  saldoTotalCentavos: number;
+}
+
+export interface ItemInadimplenteExecutivo {
+  matricula: string;
+  nomeLiterario: string;
+  categoria: Associado['categoria'];
+  exercicios: number[];
+  saldoTotalCentavos: number;
+  possuiEmail: boolean;
+}
+
+export interface ResumoExecutivoInadimplencia {
+  exercicioReferencia: number;
+  dataEmissaoISO: string;
+  ativosTotal: number;
+  inadimplentesTotal: number;
+  emDiaTotal: number;
+  taxaInadimplenciaPct: number;
+  taxaAdimplenciaPct: number;
+  previstoExercicioCentavos: number;
+  recebidoExercicioCentavos: number;
+  saldoAbertoExercicioCentavos: number;
+  dividaExerciciosAnterioresCentavos: number;
+  saldoVencidoTotalCentavos: number;
+  saldoAbertoTotalCentavos: number;
+  creditosPendentesCentavos: number;
+  porExercicio: ResumoInadimplenciaPorExercicio[];
+  faixasAging: FaixaAgingInadimplencia[];
+  inadimplentesLista: ItemInadimplenteExecutivo[];
+}
+
+/**
+ * Consolida os indicadores executivos de inadimplência (visão geral + por exercício + aging)
+ * respeitando LGPD (sem CPF, telefone, endereço ou e-mail pessoal) e sem abater créditos pendentes.
+ */
+export function calcularResumoExecutivoInadimplencia(params: {
+  associados: Associado[];
+  anuidades: Anuidade[];
+  exercicioReferencia: number;
+  hojeISO: string;
+  creditos?: CreditoAssociado[];
+}): ResumoExecutivoInadimplencia {
+  const { associados, anuidades, exercicioReferencia, hojeISO, creditos = [] } = params;
+
+  const ativos = associados.filter((a) => a.status === 'Ativo');
+  const ativosMap = new Map(ativos.map((a) => [a.matricula, a]));
+
+  let inadimplentesTotal = 0;
+  for (const assoc of ativos) {
+    if (isAssociadoInadimplente(assoc, anuidades, hojeISO)) {
+      inadimplentesTotal++;
+    }
+  }
+  const ativosTotal = ativos.length;
+  const emDiaTotal = Math.max(0, ativosTotal - inadimplentesTotal);
+  const taxaInadimplenciaPct =
+    ativosTotal > 0 ? Math.round((inadimplentesTotal / ativosTotal) * 100) : 0;
+  const taxaAdimplenciaPct = ativosTotal > 0 ? 100 - taxaInadimplenciaPct : 100;
+
+  let previstoExercicioCentavos = 0;
+  let recebidoExercicioCentavos = 0;
+  let saldoAbertoExercicioCentavos = 0;
+  let dividaExerciciosAnterioresCentavos = 0;
+  let saldoVencidoTotalCentavos = 0;
+  let saldoAbertoTotalCentavos = 0;
+
+  const porExMap = new Map<
+    number,
+    {
+      anuidadesCount: number;
+      isentosCount: number;
+      quitadasCount: number;
+      inadimplentesCount: number;
+      previstoCentavos: number;
+      recebidoCentavos: number;
+      saldoAbertoCentavos: number;
+    }
+  >();
+
+  const debitoPorAtivo = new Map<string, { saldoTotal: number; exercicios: number[] }>();
+
+  for (const an of anuidades) {
+    const bucket = porExMap.get(an.exercicio) || {
+      anuidadesCount: 0,
+      isentosCount: 0,
+      quitadasCount: 0,
+      inadimplentesCount: 0,
+      previstoCentavos: 0,
+      recebidoCentavos: 0,
+      saldoAbertoCentavos: 0,
+    };
+
+    const statusReal =
+      an.status === 'Isento'
+        ? 'Isento'
+        : calcularStatusAnuidade(an.valorDevido, an.valorPago, an.dataVencimento, hojeISO, false);
+
+    bucket.anuidadesCount += 1;
+    bucket.previstoCentavos += an.valorDevido;
+    bucket.recebidoCentavos += an.valorPago;
+    bucket.saldoAbertoCentavos += an.saldo;
+
+    if (statusReal === 'Isento') bucket.isentosCount += 1;
+    else if (statusReal === 'Quitada') bucket.quitadasCount += 1;
+    else if (an.saldo > 0 && statusReal === 'Vencida') bucket.inadimplentesCount += 1;
+
+    porExMap.set(an.exercicio, bucket);
+
+    if (an.exercicio === exercicioReferencia) {
+      previstoExercicioCentavos += an.valorDevido;
+      recebidoExercicioCentavos += an.valorPago;
+      saldoAbertoExercicioCentavos += an.saldo;
+    } else if (an.exercicio < exercicioReferencia) {
+      dividaExerciciosAnterioresCentavos += an.saldo;
+    }
+
+    if (an.saldo > 0 && statusReal !== 'Isento') {
+      saldoAbertoTotalCentavos += an.saldo;
+      if (statusReal === 'Vencida') {
+        saldoVencidoTotalCentavos += an.saldo;
+      }
+
+      if (ativosMap.has(an.matricula) && statusReal === 'Vencida') {
+        const atual = debitoPorAtivo.get(an.matricula) || { saldoTotal: 0, exercicios: [] };
+        atual.saldoTotal += an.saldo;
+        if (!atual.exercicios.includes(an.exercicio)) {
+          atual.exercicios.push(an.exercicio);
+        }
+        debitoPorAtivo.set(an.matricula, atual);
+      }
+    }
+  }
+
+  const porExercicio: ResumoInadimplenciaPorExercicio[] = Array.from(porExMap.entries())
+    .sort((a, b) => a[0] - b[0])
+    .map(([exercicio, d]) => ({
+      exercicio,
+      ...d,
+      taxaRecebimentoPct:
+        d.previstoCentavos > 0 ? Math.round((d.recebidoCentavos / d.previstoCentavos) * 100) : 100,
+    }));
+
+  const inadimplentesLista: ItemInadimplenteExecutivo[] = Array.from(debitoPorAtivo.entries())
+    .map(([matricula, info]) => {
+      const assoc = ativosMap.get(matricula)!;
+      return {
+        matricula,
+        nomeLiterario: assoc.nomeLiterario || assoc.nomeCivil,
+        categoria: assoc.categoria,
+        exercicios: [...info.exercicios].sort((a, b) => a - b),
+        saldoTotalCentavos: info.saldoTotal,
+        possuiEmail: Boolean(assoc.email && assoc.email.includes('@')),
+      };
+    })
+    .sort((a, b) =>
+      b.saldoTotalCentavos !== a.saldoTotalCentavos
+        ? b.saldoTotalCentavos - a.saldoTotalCentavos
+        : a.matricula.localeCompare(b.matricula)
+    );
+
+  const faixa1: FaixaAgingInadimplencia = {
+    id: '1_exercicio',
+    label: '1 exercício vencido',
+    associadosCount: 0,
+    saldoTotalCentavos: 0,
+  };
+  const faixa2: FaixaAgingInadimplencia = {
+    id: '2_exercicios',
+    label: '2 exercícios vencidos',
+    associadosCount: 0,
+    saldoTotalCentavos: 0,
+  };
+  const faixa3: FaixaAgingInadimplencia = {
+    id: '3_ou_mais',
+    label: '3+ exercícios vencidos',
+    associadosCount: 0,
+    saldoTotalCentavos: 0,
+  };
+
+  for (const item of inadimplentesLista) {
+    if (item.exercicios.length === 1) {
+      faixa1.associadosCount += 1;
+      faixa1.saldoTotalCentavos += item.saldoTotalCentavos;
+    } else if (item.exercicios.length === 2) {
+      faixa2.associadosCount += 1;
+      faixa2.saldoTotalCentavos += item.saldoTotalCentavos;
+    } else {
+      faixa3.associadosCount += 1;
+      faixa3.saldoTotalCentavos += item.saldoTotalCentavos;
+    }
+  }
+
+  const resumoCreditos = resumirCreditosPendentes(creditos);
+
+  return {
+    exercicioReferencia,
+    dataEmissaoISO: hojeISO,
+    ativosTotal,
+    inadimplentesTotal,
+    emDiaTotal,
+    taxaInadimplenciaPct,
+    taxaAdimplenciaPct,
+    previstoExercicioCentavos,
+    recebidoExercicioCentavos,
+    saldoAbertoExercicioCentavos,
+    dividaExerciciosAnterioresCentavos,
+    saldoVencidoTotalCentavos,
+    saldoAbertoTotalCentavos,
+    creditosPendentesCentavos: resumoCreditos.totalCentavos,
+    porExercicio,
+    faixasAging: [faixa1, faixa2, faixa3],
+    inadimplentesLista,
+  };
+}
+
 

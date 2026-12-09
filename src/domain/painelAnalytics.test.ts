@@ -3,8 +3,9 @@ import assert from 'node:assert/strict';
 import {
   calcularEvolucaoMensalAnuidades,
   calcularProporcaoAdimplencia,
+  calcularResumoExecutivoInadimplencia,
 } from './painelAnalytics';
-import { Anuidade, Associado, Lancamento, Parcela } from './types';
+import { Anuidade, Associado, CreditoAssociado, Lancamento, Parcela } from './types';
 
 function makeLanc(overrides: Partial<Lancamento>): Lancamento {
   return {
@@ -286,3 +287,116 @@ test('Calcula proporção de associados em dia vs inadimplentes no escopo geral 
   assert.equal(vazio.possuiDados, false);
   assert.equal(vazio.fatias.length, 0);
 });
+
+test('calcularResumoExecutivoInadimplencia consolida KPIs, histórico por exercício, aging e não abate crédito pendente', () => {
+  const associados: Associado[] = [
+    makeAssoc({ matricula: 'UBE-0001', nomeLiterario: 'Quite', status: 'Ativo' }),
+    makeAssoc({ matricula: 'UBE-0002', nomeLiterario: 'Atraso 1 Ano', status: 'Ativo', email: '' }),
+    makeAssoc({ matricula: 'UBE-0003', nomeLiterario: 'Atraso 3 Anos', status: 'Ativo' }),
+    makeAssoc({ matricula: 'UBE-0004', nomeLiterario: 'Licenciado Devedor', status: 'Licenciado' }),
+  ];
+
+  const anuidades: Anuidade[] = [
+    makeAnuidade({
+      id: 'UBE-0001_2026',
+      matricula: 'UBE-0001',
+      exercicio: 2026,
+      valorDevido: 30000,
+      valorPago: 30000,
+      saldo: 0,
+      status: 'Quitada',
+    }),
+    makeAnuidade({
+      id: 'UBE-0002_2026',
+      matricula: 'UBE-0002',
+      exercicio: 2026,
+      valorDevido: 30000,
+      valorPago: 0,
+      saldo: 30000,
+      dataVencimento: '2026-03-31',
+      status: 'Vencida',
+    }),
+    makeAnuidade({
+      id: 'UBE-0003_2024',
+      matricula: 'UBE-0003',
+      exercicio: 2024,
+      valorDevido: 30000,
+      valorPago: 0,
+      saldo: 30000,
+      dataVencimento: '2024-03-31',
+      status: 'Vencida',
+    }),
+    makeAnuidade({
+      id: 'UBE-0003_2025',
+      matricula: 'UBE-0003',
+      exercicio: 2025,
+      valorDevido: 30000,
+      valorPago: 0,
+      saldo: 30000,
+      dataVencimento: '2025-03-31',
+      status: 'Vencida',
+    }),
+    makeAnuidade({
+      id: 'UBE-0003_2026',
+      matricula: 'UBE-0003',
+      exercicio: 2026,
+      valorDevido: 30000,
+      valorPago: 10000,
+      saldo: 20000,
+      dataVencimento: '2026-03-31',
+      status: 'Vencida',
+    }),
+    // Licenciado não deve aparecer na lista de inadimplentes ativos
+    makeAnuidade({
+      id: 'UBE-0004_2026',
+      matricula: 'UBE-0004',
+      exercicio: 2026,
+      valorDevido: 30000,
+      valorPago: 0,
+      saldo: 30000,
+      dataVencimento: '2026-03-31',
+      status: 'Vencida',
+    }),
+  ];
+
+  const creditos: CreditoAssociado[] = [
+    {
+      id: 'cred_3',
+      matricula: 'UBE-0003',
+      data: '2026-06-01',
+      valor: 15000,
+      origem: 'excedente_pagamento',
+      status: 'pendente',
+      criadoEm: '2026-06-01T00:00:00Z',
+    },
+  ];
+
+  const resumo = calcularResumoExecutivoInadimplencia({
+    associados,
+    anuidades,
+    exercicioReferencia: 2026,
+    hojeISO: '2026-12-09',
+    creditos,
+  });
+
+  assert.equal(resumo.ativosTotal, 3);
+  assert.equal(resumo.inadimplentesTotal, 2);
+  assert.equal(resumo.emDiaTotal, 1);
+  assert.equal(resumo.taxaInadimplenciaPct, 67);
+  assert.equal(resumo.taxaAdimplenciaPct, 33);
+  assert.equal(resumo.creditosPendentesCentavos, 15000);
+  // Créditos pendentes NÃO abatem o saldo devido do UBE-0003 (80000)
+  assert.equal(resumo.inadimplentesLista.length, 2);
+  assert.equal(resumo.inadimplentesLista[0].matricula, 'UBE-0003');
+  assert.equal(resumo.inadimplentesLista[0].saldoTotalCentavos, 80000);
+  assert.deepEqual(resumo.inadimplentesLista[0].exercicios, [2024, 2025, 2026]);
+  assert.equal(resumo.inadimplentesLista[1].matricula, 'UBE-0002');
+  assert.equal(resumo.inadimplentesLista[1].possuiEmail, false);
+
+  assert.equal(resumo.faixasAging[0].associadosCount, 1);
+  assert.equal(resumo.faixasAging[0].saldoTotalCentavos, 30000);
+  assert.equal(resumo.faixasAging[2].associadosCount, 1);
+  assert.equal(resumo.faixasAging[2].saldoTotalCentavos, 80000);
+  assert.equal(resumo.porExercicio.length, 3);
+});
+

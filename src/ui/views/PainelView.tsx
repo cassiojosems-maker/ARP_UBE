@@ -12,14 +12,18 @@ import {
   XAxis,
   YAxis,
 } from 'recharts';
-import { CreditCard, FileText, Mail } from 'lucide-react';
+import { CreditCard, FileDown, FileText, Mail } from 'lucide-react';
 import { useAppStore } from '../../data/store';
 import { formatBRL, hojeISO } from '../../domain/formatters';
 import {
   calcularDemonstrativoMensal,
   isAssociadoInadimplente,
 } from '../../domain/anuidadeRules';
-import { calcularEvolucaoMensalAnuidades } from '../../domain/painelAnalytics';
+import {
+  calcularEvolucaoMensalAnuidades,
+  calcularResumoExecutivoInadimplencia,
+} from '../../domain/painelAnalytics';
+import { gerarResumoExecutivoInadimplenciaPDF } from '../../data/pdfGenerators';
 import { resumirCreditosPendentes } from '../../domain/creditoRules';
 import { listarPendenciasCadastro } from '../../domain/pendenciasCadastro';
 import { Associado } from '../../domain/types';
@@ -49,8 +53,20 @@ export const PainelView: React.FC<PainelViewProps> = ({
   onCobrarPorEmail,
   onIrParaPendencias,
 }) => {
-  const { state, exercicioAtivo, setExercicioAtivo, podeEscrever } = useAppStore();
+  const { state, exercicioAtivo, setExercicioAtivo, podeEscrever, usuarioAtualLabel } = useAppStore();
   const hoje = hojeISO();
+
+  const resumoExecutivoInadimplencia = useMemo(
+    () =>
+      calcularResumoExecutivoInadimplencia({
+        associados: state.associados,
+        anuidades: state.anuidades,
+        exercicioReferencia: exercicioAtivo,
+        hojeISO: hoje,
+        creditos: state.creditos || [],
+      }),
+    [state.associados, state.anuidades, state.creditos, exercicioAtivo, hoje]
+  );
 
   const resumoCreditos = useMemo(
     () => resumirCreditosPendentes(state.creditos || []),
@@ -233,7 +249,7 @@ export const PainelView: React.FC<PainelViewProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <label htmlFor="painel-exercicio" className="text-xs font-medium text-slate-600">
             Exercício de referência:
           </label>
@@ -249,6 +265,21 @@ export const PainelView: React.FC<PainelViewProps> = ({
               </option>
             ))}
           </select>
+          <button
+            type="button"
+            onClick={() =>
+              gerarResumoExecutivoInadimplenciaPDF(
+                resumoExecutivoInadimplencia,
+                state.configEntidade,
+                usuarioAtualLabel
+              )
+            }
+            className="inline-flex items-center gap-1.5 px-3 py-2 text-xs font-semibold text-white bg-[#0F2744] hover:bg-[#193A64] rounded-md transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            title="Exportar resumo executivo da inadimplência em PDF (sem dados sensíveis LGPD)"
+          >
+            <FileDown className="w-4 h-4 shrink-0" />
+            Resumo Inadimplência (PDF)
+          </button>
         </div>
       </div>
 
