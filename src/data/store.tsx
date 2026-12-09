@@ -85,11 +85,6 @@ import {
   ResultadoImportacaoRetornoAppsScript,
 } from '../domain/cobrancaAppsScript';
 import { formatBRL } from '../domain/formatters';
-import {
-  carregarSeedInicialUBEMS,
-  mesclarAtualizacaoExtrato2026,
-  SEED_DATA_VERSION,
-} from './seedLoader';
 import { ExtratoItemConciliacao, PagamentoAnuidadeImportado } from './csvParsers';
 
 const STORAGE_KEY = 'ubems_financeiro_state_v1';
@@ -98,9 +93,9 @@ const SEED_VERSION_KEY = 'ubems_seed_version';
 interface AuthState {
   ready: boolean;
   user: User | null;
-  papel: PapelUsuario;
+  papel: PapelUsuario | null;
   autorizadoNuvem: boolean;
-  modo: 'local' | 'firebase';
+  modo: 'firebase';
   erroAuth: string | null;
   firebaseConectado: boolean;
 }
@@ -160,7 +155,6 @@ interface AppStoreContextValue {
   migrarParaNuvem: (onProgress?: (pct: number, label: string) => void) => Promise<number>;
   executarDiagnosticoNuvem: () => Promise<boolean>;
   recarregarDaNuvem: () => Promise<boolean>;
-  recarregarSeedUBEMS: () => Promise<void>;
   syncQueueItems: SyncQueueItem[];
   syncStatus: SyncQueueStatusSummary;
   reenviarTodosSync: () => Promise<void>;
@@ -324,9 +318,9 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   const [authState, setAuthState] = useState<AuthState>({
     ready: false,
     user: null,
-    papel: 'admin', // Em modo local, operador local tem acesso admin completo
+    papel: null,
     autorizadoNuvem: false,
-    modo: 'local',
+    modo: 'firebase',
     erroAuth: null,
     firebaseConectado: false,
   });
@@ -397,8 +391,11 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     };
   }, [agendarProcessamentoFila]);
 
-  // Persistência local automática
+  // Persistência local automática (somente após login e papel confirmado no Firestore)
   const persistLocal = useCallback((next: AppDataState) => {
+    if (!authRef.current.user || !authRef.current.autorizadoNuvem || !authRef.current.papel) {
+      return;
+    }
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(next));
     } catch {
@@ -469,43 +466,10 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     [agendarProcessamentoFila]
   );
 
-  // Boot inicial: localStorage ou seed dos CSVs reais da UBE-MS + teste conexão Firebase
+  // Boot inicial: estado vazio até o Firestore carregar (sem seed nem leitura de localStorage antes do login)
   useEffect(() => {
     let active = true;
     async function init() {
-      const saved = loadFromLocalStorage();
-      if (saved && saved.associados.length > 0) {
-        let refreshed: AppDataState = {
-          ...saved,
-          anuidades: atualizarStatusAnuidades(saved.anuidades, hojeISO()),
-        };
-        try {
-          if (localStorage.getItem(SEED_VERSION_KEY) !== SEED_DATA_VERSION) {
-            refreshed = await mesclarAtualizacaoExtrato2026(refreshed);
-            persistLocal(refreshed);
-            localStorage.setItem(SEED_VERSION_KEY, SEED_DATA_VERSION);
-          }
-        } catch {
-          // Mantém dados locais em caso de erro de leitura dos CSVs de atualização
-        }
-        if (active) {
-          setState(refreshed);
-          setLoading(false);
-        }
-      } else {
-        const seeded = await carregarSeedInicialUBEMS();
-        if (active) {
-          setState(seeded);
-          persistLocal(seeded);
-          try {
-            localStorage.setItem(SEED_VERSION_KEY, SEED_DATA_VERSION);
-          } catch {
-            // noop
-          }
-          setLoading(false);
-        }
-      }
-
       if (isFirebaseConfigured) {
         const ok = await testFirestoreConnection();
         if (active) {
@@ -517,12 +481,22 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     return () => {
       active = false;
     };
-  }, [persistLocal]);
+  }, []);
 
   // Monitorar autenticação Firebase (Login Google)
   useEffect(() => {
     if (!auth) {
-      setAuthState((prev) => ({ ...prev, ready: true, modo: 'local' }));
+      setState(EMPTY_STATE);
+      setLoading(false);
+      setAuthState((prev) => ({
+        ...prev,
+        ready: true,
+        user: null,
+        papel: null,
+        autorizadoNuvem: false,
+        modo: 'firebase',
+        erroAuth: 'Firebase não configurado ou indisponível.',
+      }));
       return;
     }
 
@@ -530,62 +504,76 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
       setNuvemCarregada(false);
 
       if (!user) {
+        setState(EMPTY_STATE);
+        setLoading(false);
         setAuthState((prev) => ({
           ...prev,
           ready: true,
           user: null,
-          papel: 'admin',
+          papel: null,
           autorizadoNuvem: false,
-          modo: 'local',
+          modo: 'firebase',
           erroAuth: null,
         }));
         return;
       }
 
+      setLoading(true);
       try {
         const papel = await verificarPapelUsuario(user);
         if (!papel) {
+          setState(EMPTY_STATE);
+          setLoading(false);
           setAuthState((prev) => ({
             ...prev,
             ready: true,
             user,
-            papel: 'consulta',
+            papel: null,
             autorizadoNuvem: false,
-            modo: 'local',
-            erroAuth:
-              'Sua conta Google não está cadastrada em Usuários autorizados pela diretoria da UBE-MS. Operando em Modo Local.',
+            modo: 'firebase',
+            erroAuth: null,
           }));
           return;
         }
 
-        setAuthState((prev) => ({
-          ...prev,
+        const nextAuth: AuthState = {
+          ...authRef.current,
           ready: true,
           user,
           papel,
           autorizadoNuvem: true,
           modo: 'firebase',
           erroAuth: null,
-        }));
+        };
+        authRef.current = nextAuth;
+        setAuthState(nextAuth);
 
+        const cachedLocal = loadFromLocalStorage();
         const cloudData = await carregarEstadoFirestore();
         if (cloudData) {
-          setState((prev) => {
-            const merged: AppDataState = {
-              ...prev,
-              ...cloudData,
-              creditos: cloudData.creditos ?? prev.creditos ?? [],
-              anuidades: atualizarStatusAnuidades(cloudData.anuidades ?? prev.anuidades, hojeISO()),
-              configEntidade: cloudData.configEntidade ?? prev.configEntidade,
-              configExercicios: cloudData.configExercicios ?? prev.configExercicios,
-              planoContas: cloudData.planoContas ?? prev.planoContas,
-              usuarios: cloudData.usuarios ?? prev.usuarios,
-            };
-            persistLocal(merged);
-            return merged;
-          });
+          const base = cachedLocal || EMPTY_STATE;
+          const merged: AppDataState = {
+            ...base,
+            ...cloudData,
+            creditos: cloudData.creditos ?? base.creditos ?? [],
+            anuidades: atualizarStatusAnuidades(cloudData.anuidades ?? base.anuidades, hojeISO()),
+            configEntidade: cloudData.configEntidade ?? base.configEntidade,
+            configExercicios: cloudData.configExercicios ?? base.configExercicios,
+            planoContas: cloudData.planoContas ?? base.planoContas,
+            usuarios: cloudData.usuarios ?? base.usuarios,
+          };
+          setState(merged);
+          persistLocal(merged);
           setNuvemCarregada(true);
+        } else {
+          setState(EMPTY_STATE);
+          setAuthState((prev) => ({
+            ...prev,
+            erroAuth: 'Não foi possível carregar os dados do Firestore.',
+          }));
         }
+        setLoading(false);
+
         // Reprocessa itens pendentes na fila ao autenticar no Firebase
         const queue = syncQueueRef.current;
         if (queue && queue.getItems().length > 0) {
@@ -593,13 +581,16 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         }
       } catch {
         setNuvemCarregada(false);
+        setState(EMPTY_STATE);
+        setLoading(false);
         setAuthState((prev) => ({
           ...prev,
           ready: true,
           user,
+          papel: null,
           autorizadoNuvem: false,
-          modo: 'local',
-          erroAuth: 'Não foi possível carregar os dados do Firestore. Mantendo modo local.',
+          modo: 'firebase',
+          erroAuth: 'Não foi possível carregar os dados do Firestore.',
         }));
       }
     });
@@ -623,6 +614,14 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
   }, []);
 
   const sairDaConta = useCallback(async () => {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(SEED_VERSION_KEY);
+    } catch {
+      // noop
+    }
+    setState(EMPTY_STATE);
+    setNuvemCarregada(false);
     await logoutGoogle();
   }, []);
 
@@ -666,19 +665,6 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
     });
     setNuvemCarregada(true);
     return true;
-  }, [persistLocal]);
-
-  const recarregarSeedUBEMS = useCallback(async () => {
-    setLoading(true);
-    const seeded = await carregarSeedInicialUBEMS();
-    setState(seeded);
-    persistLocal(seeded);
-    try {
-      localStorage.setItem(SEED_VERSION_KEY, SEED_DATA_VERSION);
-    } catch {
-      // noop
-    }
-    setLoading(false);
   }, [persistLocal]);
 
   const reenviarTodosSync = useCallback(async () => {
@@ -3011,7 +2997,6 @@ export const AppStoreProvider: React.FC<{ children: React.ReactNode }> = ({ chil
         migrarParaNuvem,
         executarDiagnosticoNuvem,
         recarregarDaNuvem,
-        recarregarSeedUBEMS,
         syncQueueItems,
         syncStatus,
         reenviarTodosSync,

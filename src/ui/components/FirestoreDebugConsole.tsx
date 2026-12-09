@@ -106,7 +106,7 @@ export const FirestoreDebugConsole: React.FC = () => {
         configured: diagInfo.configured,
         sdkInitialized: diagInfo.sdkInitialized,
         authEmail: authState.user?.email || null,
-        papel: authState.papel,
+        papel: authState.papel || 'nenhum',
         modo: authState.modo,
       },
       logs
@@ -154,7 +154,7 @@ export const FirestoreDebugConsole: React.FC = () => {
           </div>
           <div className="text-[11px] text-slate-500 mt-0.5">
             {authState.user
-              ? `Papel: ${authState.papel.toUpperCase()} • Verificado: ${
+              ? `Papel: ${(authState.papel || 'não autorizado').toUpperCase()} • Verificado: ${
                   authState.user.emailVerified ? 'Sim' : 'Não'
                 }`
               : 'Entre com Google na barra superior para sincronizar'}

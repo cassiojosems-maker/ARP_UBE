@@ -5,11 +5,13 @@
 
 import React, { useEffect, useMemo, useState } from 'react';
 import {
+  AlertTriangle,
   ArrowLeftRight,
   CalendarCheck2,
+  Check,
   Cloud,
   CloudUpload,
-  HardDrive,
+  Copy,
   Landmark,
   LayoutDashboard,
   LogIn,
@@ -17,6 +19,7 @@ import {
   Mail,
   Menu,
   Settings,
+  ShieldAlert,
   Users,
   X,
 } from 'lucide-react';
@@ -83,6 +86,7 @@ const AppShell: React.FC = () => {
   const [migrando, setMigrando] = useState(false);
   const [progressoMigracao, setProgressoMigracao] = useState({ pct: 0, label: '' });
   const [avisoSync, setAvisoSync] = useState('');
+  const [uidCopiado, setUidCopiado] = useState(false);
 
   const fichaAssociado = useMemo(
     () => state.associados.find((a) => a.matricula === fichaMatricula) || null,
@@ -173,14 +177,121 @@ const AppShell: React.FC = () => {
     setMenuMobileAberto(false);
   };
 
-  if (loading) {
+  if (!authState.ready || loading) {
     return (
       <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
         <div className="bg-white border border-slate-200 rounded-lg px-8 py-6 text-center max-w-sm w-full">
           <div className="text-base font-bold text-[#0F2744]">UBE-MS • Gestão Financeira</div>
           <p className="text-sm text-slate-600 mt-1">
-            Carregando cadastro de associados, anuidades e livro caixa...
+            Verificando sessão e permissões...
           </p>
+        </div>
+      </div>
+    );
+  }
+
+  // Sem login: a tela mostra só o botão "Entrar com Google" (ou erro se Firebase falhar)
+  if (!authState.user) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-200 rounded-lg p-8 text-center max-w-sm w-full space-y-4">
+          {authState.erroAuth && (
+            <div className="p-3 bg-red-50 border border-red-200 rounded-md text-xs text-[#B91C1C]">
+              {authState.erroAuth}
+            </div>
+          )}
+          {avisoSync && (
+            <div className="p-3 bg-amber-50 border border-amber-200 rounded-md text-xs text-amber-900">
+              {avisoSync}
+            </div>
+          )}
+          <button
+            type="button"
+            onClick={() => void handleLoginGoogle()}
+            className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 text-sm font-semibold text-white bg-[#0F2744] rounded-md hover:bg-[#193B63] transition-colors cursor-pointer"
+          >
+            <LogIn className="w-4 h-4" />
+            Entrar com Google
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  // Se o Firebase falhar ao carregar após autenticar, mostra mensagem de erro, sem dados
+  if (authState.erroAuth && (!authState.autorizadoNuvem || !authState.papel)) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="bg-white border border-red-200 rounded-lg p-8 max-w-md w-full space-y-4 text-center">
+          <div className="inline-flex items-center justify-center w-10 h-10 rounded-md bg-red-50 text-[#B91C1C] mx-auto">
+            <AlertTriangle className="w-5 h-5" />
+          </div>
+          <h1 className="text-lg font-bold text-[#0F2744]">Erro de conexão com o Firebase</h1>
+          <p className="text-sm text-[#B91C1C]">{authState.erroAuth}</p>
+          <div className="pt-2">
+            <button
+              type="button"
+              onClick={() => void sairDaConta()}
+              className="inline-flex items-center justify-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sair
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  // Logado mas sem doc usuarios/{UID} ativo: tela "Conta não autorizada"
+  if (!authState.autorizadoNuvem || !authState.papel) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-6">
+        <div className="bg-white border border-slate-200 rounded-lg p-7 max-w-md w-full space-y-5">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 bg-amber-50 border border-amber-200 rounded-md text-[#B45309]">
+              <ShieldAlert className="w-5 h-5" />
+            </div>
+            <div>
+              <h1 className="text-lg font-bold text-[#0F2744]">Conta não autorizada</h1>
+              <p className="text-xs text-slate-600">{authState.user.email}</p>
+            </div>
+          </div>
+
+          <div className="bg-slate-50 border border-slate-200 rounded-md p-3.5 space-y-2">
+            <div className="text-xs font-semibold text-slate-700">Seu código UID</div>
+            <div className="flex items-center justify-between gap-2">
+              <code className="text-xs font-mono-num text-slate-900 bg-white border border-slate-200 px-2.5 py-1.5 rounded select-all break-all flex-1">
+                {authState.user.uid}
+              </code>
+              <button
+                type="button"
+                onClick={() => {
+                  void navigator.clipboard.writeText(authState.user?.uid || '');
+                  setUidCopiado(true);
+                  setTimeout(() => setUidCopiado(false), 2500);
+                }}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-[#0F2744] bg-white border border-slate-300 rounded hover:bg-slate-100 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                {uidCopiado ? <Check className="w-3.5 h-3.5 text-[#047857]" /> : <Copy className="w-3.5 h-3.5" />}
+                {uidCopiado ? 'Copiado' : 'Copiar'}
+              </button>
+            </div>
+            <p className="text-xs text-slate-600">
+              envie este código ao Tesoureiro para liberar seu acesso
+            </p>
+          </div>
+
+          <div className="flex justify-end">
+            <button
+              type="button"
+              onClick={() => void sairDaConta()}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              Sair
+            </button>
+          </div>
         </div>
       </div>
     );
@@ -228,11 +339,11 @@ const AppShell: React.FC = () => {
 
         <div className="px-4 py-3.5 border-t border-white/10 text-xs text-slate-300 space-y-1">
           <div className="font-semibold text-white truncate">
-            {authState.user ? authState.user.displayName || authState.user.email : 'Tesouraria Local'}
+            {authState.user.displayName || authState.user.email}
           </div>
           <div className="flex items-center justify-between text-[11px] text-slate-400">
             <span>Perfil: {authState.papel.toUpperCase()}</span>
-            <span>{authState.modo === 'firebase' ? 'Cloud' : 'Local'}</span>
+            <span>Cloud</span>
           </div>
         </div>
       </aside>
@@ -306,105 +417,62 @@ const AppShell: React.FC = () => {
                 <Menu className="w-5 h-5" />
               </button>
 
-              {authState.modo === 'local' ? (
-                <div className="flex items-center gap-2 text-xs text-slate-700 min-w-0">
-                  <HardDrive className="w-4 h-4 text-[#B45309] shrink-0" />
-                  <span className="truncate">
-                    <strong className="text-slate-900">Modo local:</strong> os dados ficam só neste
-                    navegador. Habilite o Firebase para salvar na nuvem.
-                  </span>
-                  {syncStatus.total > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => setSyncModalAberto(true)}
-                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded border whitespace-nowrap shrink-0 ${
-                        syncStatus.status === 'erro'
-                          ? 'bg-red-50 text-[#B91C1C] border-red-200 hover:bg-red-100'
-                          : 'bg-amber-50 text-[#B45309] border-amber-200 hover:bg-amber-100'
-                      }`}
-                    >
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full ${
-                          syncStatus.status === 'erro' ? 'bg-[#B91C1C]' : 'bg-[#B45309]'
-                        }`}
-                      />
-                      {syncStatus.status === 'erro'
-                        ? `${syncStatus.comErro} com erro`
-                        : `${syncStatus.pendentes} pendente${syncStatus.pendentes > 1 ? 's' : ''}`}
-                    </button>
-                  )}
-                </div>
-              ) : (
-                <div className="flex items-center gap-2 text-xs text-[#047857] min-w-0">
-                  <Cloud className="w-4 h-4 shrink-0" />
-                  <span className="truncate">
-                    <strong>Firebase sincronizado</strong> ({authState.user?.email} —{' '}
-                    {authState.papel})
-                  </span>
-                  <button
-                    type="button"
-                    onClick={() => setSyncModalAberto(true)}
-                    title="Abrir fila de sincronização com a nuvem"
-                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded border whitespace-nowrap shrink-0 transition-colors ${
-                      syncStatus.status === 'erro'
-                        ? 'bg-red-50 text-[#B91C1C] border-red-200 hover:bg-red-100'
-                        : syncStatus.status === 'pendente'
-                        ? 'bg-amber-50 text-[#B45309] border-amber-200 hover:bg-amber-100'
-                        : 'bg-emerald-50 text-[#047857] border-emerald-200 hover:bg-emerald-100'
-                    }`}
-                  >
-                    <span
-                      className={`w-1.5 h-1.5 rounded-full ${
-                        syncStatus.status === 'erro'
-                          ? 'bg-[#B91C1C]'
-                          : syncStatus.status === 'pendente'
-                          ? 'bg-[#B45309]'
-                          : 'bg-[#047857]'
-                      }`}
-                    />
-                    {syncStatus.status === 'erro'
-                      ? `${syncStatus.comErro} com erro`
+              <div className="flex items-center gap-2 text-xs text-[#047857] min-w-0">
+                <Cloud className="w-4 h-4 shrink-0" />
+                <span className="truncate">
+                  <strong>Firebase sincronizado</strong> ({authState.user.email} —{' '}
+                  {authState.papel})
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setSyncModalAberto(true)}
+                  title="Abrir fila de sincronização com a nuvem"
+                  className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded border whitespace-nowrap shrink-0 transition-colors ${
+                    syncStatus.status === 'erro'
+                      ? 'bg-red-50 text-[#B91C1C] border-red-200 hover:bg-red-100'
                       : syncStatus.status === 'pendente'
-                      ? `${syncStatus.pendentes} pendente${syncStatus.pendentes > 1 ? 's' : ''}`
-                      : 'Sincronizado'}
-                  </button>
-                </div>
-              )}
+                      ? 'bg-amber-50 text-[#B45309] border-amber-200 hover:bg-amber-100'
+                      : 'bg-emerald-50 text-[#047857] border-emerald-200 hover:bg-emerald-100'
+                  }`}
+                >
+                  <span
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      syncStatus.status === 'erro'
+                        ? 'bg-[#B91C1C]'
+                        : syncStatus.status === 'pendente'
+                        ? 'bg-[#B45309]'
+                        : 'bg-[#047857]'
+                    }`}
+                  />
+                  {syncStatus.status === 'erro'
+                    ? `${syncStatus.comErro} com erro`
+                    : syncStatus.status === 'pendente'
+                    ? `${syncStatus.pendentes} pendente${syncStatus.pendentes > 1 ? 's' : ''}`
+                    : 'Sincronizado'}
+                </button>
+              </div>
             </div>
 
             <div className="flex items-center gap-2 shrink-0">
-              {authState.modo === 'firebase' && authState.autorizadoNuvem ? (
-                <>
-                  <button
-                    type="button"
-                    disabled={migrando}
-                    onClick={() => void handleMigrarFirestore()}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2744] bg-slate-100 border border-slate-300 rounded-md hover:bg-slate-200 disabled:opacity-50 whitespace-nowrap shrink-0"
-                  >
-                    <CloudUpload className="w-3.5 h-3.5" />
-                    {migrando
-                      ? `Migrando (${progressoMigracao.pct}%)`
-                      : 'Migrar dados locais para Firestore'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void sairDaConta()}
-                    className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
-                  >
-                    <LogOut className="w-3.5 h-3.5" />
-                    Sair
-                  </button>
-                </>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleLoginGoogle()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-white bg-[#0F2744] rounded-md hover:bg-[#193B63] whitespace-nowrap shrink-0"
-                >
-                  <LogIn className="w-3.5 h-3.5" />
-                  Entrar com Google
-                </button>
-              )}
+              <button
+                type="button"
+                disabled={migrando}
+                onClick={() => void handleMigrarFirestore()}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2744] bg-slate-100 border border-slate-300 rounded-md hover:bg-slate-200 disabled:opacity-50 whitespace-nowrap shrink-0"
+              >
+                <CloudUpload className="w-3.5 h-3.5" />
+                {migrando
+                  ? `Migrando (${progressoMigracao.pct}%)`
+                  : 'Migrar dados locais para Firestore'}
+              </button>
+              <button
+                type="button"
+                onClick={() => void sairDaConta()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                Sair
+              </button>
             </div>
           </div>
 

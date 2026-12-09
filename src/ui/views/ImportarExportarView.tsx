@@ -7,7 +7,6 @@ import {
   FileSpreadsheet,
   FileText,
   Link2,
-  RotateCcw,
   Upload,
   X,
 } from 'lucide-react';
@@ -52,7 +51,6 @@ export const ImportarExportarView: React.FC<ImportarExportarViewProps> = ({
     importarAssociadosEmLote,
     importarPagamentosAnuidadeLote,
     restaurarBackupJSON,
-    recarregarSeedUBEMS,
   } = useAppStore();
 
   const [aba, setAba] = useState<'importar' | 'baixas_sugeridas' | 'vinculos' | 'exportar'>(
@@ -71,7 +69,6 @@ export const ImportarExportarView: React.FC<ImportarExportarViewProps> = ({
 
   // Backup JSON
   const [backupPendente, setBackupPendente] = useState<AppDataState | null>(null);
-  const [confirmResetSeed, setConfirmResetSeed] = useState(false);
 
   const pendentesNaoResolvidos = useMemo(
     () => state.vinculosPendentes.filter((v) => !v.resolvido),
@@ -818,17 +815,6 @@ export const ImportarExportarView: React.FC<ImportarExportarViewProps> = ({
                     className="hidden"
                   />
                 </label>
-
-                <div className="pt-3 border-t border-slate-200">
-                  <button
-                    type="button"
-                    onClick={() => setConfirmResetSeed(true)}
-                    className="inline-flex items-center gap-1.5 text-xs font-medium text-[#B91C1C] hover:underline"
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                    Recarregar base inicial dos CSVs originais da UBE-MS
-                  </button>
-                </div>
               </div>
             ) : (
               <div className="p-3 bg-slate-50 border border-slate-200 rounded text-xs text-slate-600">
@@ -861,20 +847,6 @@ export const ImportarExportarView: React.FC<ImportarExportarViewProps> = ({
             setMensagem('Backup JSON restaurado com sucesso.');
           }
           setBackupPendente(null);
-        }}
-      />
-
-      <ConfirmDialog
-        open={confirmResetSeed}
-        title="Recarregar base inicial dos CSVs da UBE-MS?"
-        message="Os dados locais serão reinicializados a partir dos arquivos CSV anexados da UBE-MS (96 associados, de-para, anuidades 2024–2026 e extratos BB)."
-        confirmLabel="Recarregar base"
-        danger
-        onCancel={() => setConfirmResetSeed(false)}
-        onConfirm={() => {
-          setConfirmResetSeed(false);
-          void recarregarSeedUBEMS();
-          setMensagem('Base inicial UBE-MS recarregada.');
         }}
       />
     </div>

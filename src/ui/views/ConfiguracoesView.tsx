@@ -43,6 +43,7 @@ interface ConfiguracoesViewProps {
 export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial }) => {
   const {
     state,
+    authState,
     podeEscrever,
     isAdmin,
     usuarioAtualLabel,
@@ -142,12 +143,17 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
     salvarPlanoContas(next);
   };
 
+  const uidTrimmed = novoUserUid.trim();
+  const isUidValido = /^[A-Za-z0-9]{20,128}$/.test(uidTrimmed);
+  const podeSalvarUsuario =
+    Boolean(novoUserNome.trim()) && Boolean(novoUserEmail.trim()) && isUidValido;
+
   const handleSalvarUsuario = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!novoUserEmail.trim() || !novoUserNome.trim()) return;
+    if (!podeSalvarUsuario) return;
     const now = new Date().toISOString();
     salvarUsuarioSistema({
-      uid: novoUserUid.trim() || `uid_${sanitizeId(novoUserEmail)}`,
+      uid: uidTrimmed,
       email: novoUserEmail.trim().toLowerCase(),
       nome: novoUserNome.trim(),
       papel: novoUserPapel,
@@ -159,6 +165,26 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
     setNovoUserNome('');
     setNovoUserUid('');
     setMensagem('Usuário salvo na matriz de permissões RBAC.');
+  };
+
+  const handleToggleAtivoUsuario = (u: (typeof state.usuarios)[number]) => {
+    const currentUid = authState.user?.uid;
+    const currentEmail = authState.user?.email?.toLowerCase();
+    const isSelf =
+      (Boolean(currentUid) && u.uid === currentUid) ||
+      (Boolean(currentEmail) && u.email.toLowerCase() === currentEmail);
+    if (isSelf && u.ativo) {
+      return;
+    }
+    const now = new Date().toISOString();
+    salvarUsuarioSistema({
+      ...u,
+      ativo: !u.ativo,
+      atualizadoEm: now,
+    });
+    setMensagem(
+      `Status de ${u.email} alterado para ${!u.ativo ? 'Ativo' : 'Inativo'}.`
+    );
   };
 
   return (
@@ -646,27 +672,53 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
                 <tr>
                   <th className="px-4 py-2.5">Nome</th>
                   <th className="px-4 py-2.5">E-mail Google</th>
+                  <th className="px-4 py-2.5">UID</th>
                   <th className="px-4 py-2.5">Papel</th>
                   <th className="px-4 py-2.5">Status</th>
+                  {isAdmin && <th className="px-4 py-2.5 text-right">Ação</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {state.usuarios.map((u) => (
-                  <tr key={u.uid}>
-                    <td className="px-4 py-2.5 font-medium text-slate-900">{u.nome}</td>
-                    <td className="px-4 py-2.5 text-slate-700">{u.email}</td>
-                    <td className="px-4 py-2.5 font-semibold uppercase text-xs text-[#0F2744]">
-                      {u.papel}
-                    </td>
-                    <td className="px-4 py-2.5 text-xs">
-                      {u.ativo ? (
-                        <span className="text-[#047857] font-semibold">Ativo</span>
-                      ) : (
-                        <span className="text-slate-400">Inativo</span>
+                {state.usuarios.map((u) => {
+                  const isSelf =
+                    (Boolean(authState.user?.uid) && u.uid === authState.user?.uid) ||
+                    (Boolean(authState.user?.email) &&
+                      u.email.toLowerCase() === authState.user?.email?.toLowerCase());
+                  return (
+                    <tr key={u.uid}>
+                      <td className="px-4 py-2.5 font-medium text-slate-900">{u.nome}</td>
+                      <td className="px-4 py-2.5 text-slate-700">{u.email}</td>
+                      <td className="px-4 py-2.5 font-mono-num text-xs text-slate-600">{u.uid}</td>
+                      <td className="px-4 py-2.5 font-semibold uppercase text-xs text-[#0F2744]">
+                        {u.papel}
+                      </td>
+                      <td className="px-4 py-2.5 text-xs">
+                        {u.ativo ? (
+                          <span className="text-[#047857] font-semibold">Ativo</span>
+                        ) : (
+                          <span className="text-slate-400">Inativo</span>
+                        )}
+                      </td>
+                      {isAdmin && (
+                        <td className="px-4 py-2.5 text-right">
+                          <button
+                            type="button"
+                            disabled={isSelf && u.ativo}
+                            onClick={() => handleToggleAtivoUsuario(u)}
+                            title={
+                              isSelf && u.ativo
+                                ? 'O administrador não pode desativar a própria conta'
+                                : undefined
+                            }
+                            className="px-2.5 py-1 text-xs font-medium border border-slate-300 rounded text-slate-700 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            {u.ativo ? 'Desativar' : 'Ativar'}
+                          </button>
+                        </td>
                       )}
-                    </td>
-                  </tr>
-                ))}
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -694,17 +746,25 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
                   onChange={(e) => setNovoUserEmail(e.target.value)}
                   className="px-3 py-2 text-sm border border-slate-300 rounded-md"
                 />
-                <input
-                  type="text"
-                  placeholder="UID do Firebase Auth (opcional em modo local)"
-                  value={novoUserUid}
-                  onChange={(e) => setNovoUserUid(e.target.value)}
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-md font-mono-num"
-                />
+                <div>
+                  <input
+                    type="text"
+                    required
+                    placeholder="UID do Firebase Auth (obrigatório: 20 a 128 caracteres [A-Za-z0-9])"
+                    value={novoUserUid}
+                    onChange={(e) => setNovoUserUid(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md font-mono-num"
+                  />
+                  {uidTrimmed.length > 0 && !isUidValido && (
+                    <p className="text-[11px] text-[#B91C1C] mt-1">
+                      Informe um UID válido (20 a 128 caracteres alfanuméricos [A-Za-z0-9]).
+                    </p>
+                  )}
+                </div>
                 <select
                   value={novoUserPapel}
                   onChange={(e) => setNovoUserPapel(e.target.value as PapelUsuario)}
-                  className="px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                  className="px-3 py-2 text-sm border border-slate-300 rounded-md bg-white self-start"
                 >
                   <option value="admin">Admin (Diretoria — acesso total)</option>
                   <option value="tesouraria">Tesouraria (Operacional)</option>
@@ -714,7 +774,8 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
               <div className="flex justify-end">
                 <button
                   type="submit"
-                  className="px-4 py-2 text-sm font-medium text-white bg-[#0F2744] rounded-md hover:bg-[#193B63]"
+                  disabled={!podeSalvarUsuario}
+                  className="px-4 py-2 text-sm font-medium text-white bg-[#0F2744] rounded-md hover:bg-[#193B63] disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Salvar Usuário
                 </button>
