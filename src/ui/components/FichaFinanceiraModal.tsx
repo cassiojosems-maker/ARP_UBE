@@ -1,0 +1,504 @@
+import React, { useState } from 'react';
+import {
+  CheckCircle2,
+  Download,
+  FileCheck,
+  FileText,
+  Mail,
+  Printer,
+  RotateCcw,
+  ShieldAlert,
+  UserX,
+  X,
+} from 'lucide-react';
+import { Associado } from '../../domain/types';
+import {
+  agoraFormatadoBR,
+  formatBRL,
+  formatDateBR,
+  hojeISO,
+  maskCPF,
+} from '../../domain/formatters';
+import { useAppStore } from '../../data/store';
+import {
+  gerarDeclaracaoQuitacaoPDF,
+  gerarFichaFinanceiraPDF,
+} from '../../data/pdfGenerators';
+import { StatusAnuidadeLabel, StatusAssociadoLabel, StatusParcelaLabel } from './StatusText';
+import { ConfirmDialog } from './ConfirmDialog';
+
+interface FichaFinanceiraModalProps {
+  associado: Associado | null;
+  onClose: () => void;
+  onRegistrarPagamento: (matricula: string) => void;
+  onCobrarPorEmail?: (matricula: string) => void;
+}
+
+export const FichaFinanceiraModal: React.FC<FichaFinanceiraModalProps> = ({
+  associado,
+  onClose,
+  onRegistrarPagamento,
+  onCobrarPorEmail,
+}) => {
+  const {
+    state,
+    isAdmin,
+    podeEscrever,
+    usuarioAtualLabel,
+    estornarPagamento,
+    anonimizarAssociado,
+  } = useAppStore();
+
+  const [estornoAlvoId, setEstornoAlvoId] = useState<string | null>(null);
+  const [motivoEstorno, setMotivoEstorno] = useState('');
+  const [confirmAnon, setConfirmAnon] = useState(false);
+  const [motivoAnon, setMotivoAnon] = useState('Solicitação do titular desligado (LGPD art. 18)');
+
+  if (!associado) return null;
+
+  const assocAtual =
+    state.associados.find((a) => a.matricula === associado.matricula) || associado;
+
+  const anuidades = state.anuidades
+    .filter((a) => a.matricula === assocAtual.matricula)
+    .sort((a, b) => a.exercicio - b.exercicio);
+
+  const parcelas = state.parcelas
+    .filter((p) => p.matricula === assocAtual.matricula)
+    .sort((a, b) =>
+      a.exercicio !== b.exercicio ? a.exercicio - b.exercicio : a.numero - b.numero
+    );
+
+  const totalEmAberto = anuidades.reduce((acc, a) => acc + a.saldo, 0);
+  const podeDeclaracaoQuitacao = totalEmAberto === 0 && anuidades.length > 0;
+
+  const exportarDadosLgpdJson = () => {
+    const payload = {
+      exportadoEm: new Date().toISOString(),
+      entidade: state.configEntidade.nome,
+      baseLegal: state.configEntidade.baseLegalLgpd,
+      titular: {
+        ...assocAtual,
+        cpf: isAdmin ? assocAtual.cpf : maskCPF(assocAtual.cpf, false),
+      },
+      anuidades,
+      parcelas,
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Dados_LGPD_${assocAtual.matricula}_${hojeISO()}.json`;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    URL.revokeObjectURL(url);
+  };
+
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-3 sm:p-6 overflow-y-auto"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby="ficha-modal-title"
+    >
+      <div className="bg-white border border-slate-200 rounded-lg max-w-4xl w-full max-h-[92vh] flex flex-col overflow-hidden">
+        {/* Cabeçalho institucional */}
+        <div className="bg-[#0F2744] text-white px-6 py-4 flex items-start justify-between gap-4">
+          <div>
+            <p className="text-xs text-slate-300">
+              {state.configEntidade.nome} ({state.configEntidade.sigla}) · CNPJ{' '}
+              {state.configEntidade.cnpj}
+            </p>
+            <h2 id="ficha-modal-title" className="text-lg font-semibold mt-0.5">
+              Ficha Financeira Individual — {assocAtual.nomeLiterario}
+            </h2>
+            <p className="text-xs text-slate-300 mt-0.5">{state.configEntidade.endereco}</p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Fechar ficha financeira"
+            className="text-slate-300 hover:text-white p-1.5 rounded"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* Barra de ações */}
+        <div className="no-print px-6 py-3 bg-slate-50 border-b border-slate-200 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() =>
+                gerarFichaFinanceiraPDF(
+                  assocAtual,
+                  anuidades,
+                  parcelas,
+                  state.configEntidade,
+                  usuarioAtualLabel
+                )
+              }
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-[#0F2744] text-white rounded-md hover:bg-[#163357] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Exportar PDF
+            </button>
+            <button
+              type="button"
+              onClick={() => window.print()}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-white border border-slate-300 text-slate-700 rounded-md hover:bg-slate-100 transition-colors whitespace-nowrap shrink-0"
+            >
+              <Printer className="w-3.5 h-3.5" />
+              Imprimir
+            </button>
+            <button
+              type="button"
+              disabled={!podeDeclaracaoQuitacao}
+              onClick={() =>
+                gerarDeclaracaoQuitacaoPDF(
+                  assocAtual,
+                  anuidades,
+                  state.configEntidade,
+                  usuarioAtualLabel
+                )
+              }
+              title={
+                podeDeclaracaoQuitacao
+                  ? 'Gerar declaração de quitação em PDF'
+                  : 'Disponível apenas quando o saldo em aberto for R$ 0,00'
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                podeDeclaracaoQuitacao
+                  ? 'bg-emerald-700 text-white border-emerald-700 hover:bg-emerald-800'
+                  : 'bg-slate-100 text-slate-400 border-slate-200 cursor-not-allowed'
+              }`}
+            >
+              <FileCheck className="w-3.5 h-3.5" />
+              Declaração de quitação
+            </button>
+            {podeEscrever && totalEmAberto > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => onRegistrarPagamento(assocAtual.matricula)}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium bg-emerald-700 text-white rounded-md hover:bg-emerald-800 transition-colors whitespace-nowrap shrink-0"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  Registrar pagamento
+                </button>
+                {onCobrarPorEmail && (
+                  <button
+                    type="button"
+                    disabled={!assocAtual.email || !assocAtual.email.includes('@')}
+                    onClick={() => onCobrarPorEmail(assocAtual.matricula)}
+                    title={
+                      assocAtual.email && assocAtual.email.includes('@')
+                        ? `Cobrar por e-mail (${assocAtual.email})`
+                        : 'Cadastre um e-mail no associado para cobrar'
+                    }
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md border transition-colors whitespace-nowrap shrink-0 ${
+                      assocAtual.email && assocAtual.email.includes('@')
+                        ? 'bg-white border-slate-300 text-[#0F2744] hover:bg-slate-50'
+                        : 'bg-slate-100 border-slate-200 text-slate-400 cursor-not-allowed'
+                    }`}
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    Cobrar por e-mail
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={exportarDadosLgpdJson}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-slate-600 hover:text-slate-900 whitespace-nowrap shrink-0"
+              title="LGPD art. 18 — Portabilidade de dados do titular"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              Exportar dados (LGPD)
+            </button>
+            {isAdmin && assocAtual.status === 'Desligado' && !assocAtual.anonimizado && (
+              <button
+                type="button"
+                onClick={() => setConfirmAnon(true)}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 text-xs font-medium text-red-700 hover:text-red-900 whitespace-nowrap shrink-0"
+              >
+                <UserX className="w-3.5 h-3.5" />
+                Anonimizar titular
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Conteúdo da Ficha */}
+        <div className="p-6 overflow-y-auto space-y-6">
+          {/* Dados mínimos do associado (LGPD: telefone e endereço deliberadamente omitidos) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 pb-5 border-b border-slate-200">
+            <div>
+              <p className="text-xs text-slate-500">Matrícula</p>
+              <p className="text-sm font-mono-num font-semibold text-slate-900 mt-0.5">
+                {assocAtual.matricula}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Nome civil</p>
+              <p className="text-sm font-medium text-slate-900 mt-0.5">{assocAtual.nomeCivil}</p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Data / Ano de filiação</p>
+              <p className="text-sm font-mono-num text-slate-900 mt-0.5">
+                {assocAtual.dataFiliacao
+                  ? formatDateBR(assocAtual.dataFiliacao)
+                  : assocAtual.anoFiliacao ?? 'Não informada'}
+              </p>
+            </div>
+            <div>
+              <p className="text-xs text-slate-500">Regra e situação</p>
+              <div className="flex items-center gap-2 mt-0.5 text-xs text-slate-700">
+                <span>
+                  {assocAtual.regraAnuidade === 'NOVO_2024'
+                    ? 'Filiado ≥ 2024'
+                    : assocAtual.regraAnuidade === 'ANTERIOR_2024'
+                    ? 'Anterior a 2024'
+                    : 'Pendente'}
+                </span>
+                <span aria-hidden="true">·</span>
+                <StatusAssociadoLabel status={assocAtual.status} />
+              </div>
+            </div>
+          </div>
+
+          <p className="text-xs text-slate-500 flex items-center gap-1.5">
+            <ShieldAlert className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+            Minimização LGPD (art. 6º, III): telefone e endereço residencial não são exibidos nem
+            exportados na Ficha Financeira.
+          </p>
+
+          {/* Tabela por Exercício */}
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 mb-3">Resumo por Exercício</h3>
+            <div className="overflow-x-auto border border-slate-200 rounded-md">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                    <th className="py-2.5 px-3">Exercício</th>
+                    <th className="py-2.5 px-3 text-right">Valor integral</th>
+                    <th className="py-2.5 px-3">Desconto / Motivo</th>
+                    <th className="py-2.5 px-3 text-right">Valor devido</th>
+                    <th className="py-2.5 px-3 text-right">Valor pago</th>
+                    <th className="py-2.5 px-3 text-right">Saldo</th>
+                    <th className="py-2.5 px-3">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-sm">
+                  {anuidades.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-6 text-center text-slate-500 text-xs">
+                        Nenhuma anuidade lançada para este associado.
+                      </td>
+                    </tr>
+                  ) : (
+                    anuidades.map((a) => (
+                      <tr key={a.id} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-3 font-mono-num font-semibold text-slate-900">
+                          {a.exercicio}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono-num text-slate-600">
+                          {formatBRL(a.valorIntegral)}
+                        </td>
+                        <td className="py-2.5 px-3 text-xs text-slate-600">
+                          {a.percentualDesconto > 0
+                            ? `${a.percentualDesconto}% — ${a.motivoDesconto}`
+                            : a.motivoDesconto || '—'}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono-num text-slate-900">
+                          {formatBRL(a.valorDevido)}
+                        </td>
+                        <td className="py-2.5 px-3 text-right font-mono-num text-emerald-700">
+                          {formatBRL(a.valorPago)}
+                        </td>
+                        <td
+                          className={`py-2.5 px-3 text-right font-mono-num font-semibold ${
+                            a.saldo > 0 ? 'text-red-700' : 'text-slate-500'
+                          }`}
+                        >
+                          {formatBRL(a.saldo)}
+                        </td>
+                        <td className="py-2.5 px-3">
+                          <StatusAnuidadeLabel status={a.status} />
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Detalhe de Parcelas e Pagamentos */}
+          <div>
+            <h3 className="text-sm font-semibold text-slate-900 mb-3">
+              Detalhe de Parcelas e Pagamentos
+            </h3>
+            <div className="overflow-x-auto border border-slate-200 rounded-md">
+              <table className="w-full text-left border-collapse">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600">
+                    <th className="py-2.5 px-3">Exercício</th>
+                    <th className="py-2.5 px-3">Parcela</th>
+                    <th className="py-2.5 px-3">Vencimento</th>
+                    <th className="py-2.5 px-3">Data pagto</th>
+                    <th className="py-2.5 px-3">Forma</th>
+                    <th className="py-2.5 px-3 text-right">Valor</th>
+                    <th className="py-2.5 px-3">Status / Recibo</th>
+                    {podeEscrever && <th className="py-2.5 px-3 text-right no-print">Ação</th>}
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 text-xs">
+                  {parcelas.length === 0 ? (
+                    <tr>
+                      <td colSpan={podeEscrever ? 8 : 7} className="py-6 text-center text-slate-500">
+                        Nenhum pagamento ou parcelamento registrado.
+                      </td>
+                    </tr>
+                  ) : (
+                    parcelas.map((p) => (
+                      <tr key={p.id} className="hover:bg-slate-50/70">
+                        <td className="py-2 px-3 font-mono-num font-medium">{p.exercicio}</td>
+                        <td className="py-2 px-3 font-mono-num">
+                          {p.numero}/{p.totalParcelas}
+                        </td>
+                        <td className="py-2 px-3 font-mono-num">{formatDateBR(p.vencimento)}</td>
+                        <td className="py-2 px-3 font-mono-num">
+                          {p.dataPagamento ? formatDateBR(p.dataPagamento) : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-slate-600">{p.formaPagamento || '—'}</td>
+                        <td className="py-2 px-3 text-right font-mono-num font-medium">
+                          {formatBRL(p.valorPago > 0 ? p.valorPago : p.valor)}
+                        </td>
+                        <td className="py-2 px-3">
+                          <div className="flex items-center gap-1.5">
+                            <StatusParcelaLabel status={p.status} />
+                            {p.reciboNumero && (
+                              <span className="text-slate-400 font-mono-num">
+                                · {p.reciboNumero}
+                              </span>
+                            )}
+                          </div>
+                          {p.motivoEstorno && (
+                            <p className="text-[11px] text-red-600 mt-0.5">
+                              Estorno: {p.motivoEstorno}
+                            </p>
+                          )}
+                        </td>
+                        {podeEscrever && (
+                          <td className="py-2 px-3 text-right no-print">
+                            {p.valorPago > 0 && p.status === 'Paga' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEstornoAlvoId(p.id);
+                                  setMotivoEstorno('');
+                                }}
+                                className="inline-flex items-center gap-1 text-red-700 hover:text-red-900 font-medium whitespace-nowrap"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                Estornar
+                              </button>
+                            )}
+                          </td>
+                        )}
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Rodapé da Ficha */}
+          <div className="bg-slate-50 border border-slate-200 rounded-md p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div>
+              <p className="text-xs text-slate-500">Total em aberto</p>
+              <p
+                className={`text-xl font-mono-num font-bold ${
+                  totalEmAberto > 0 ? 'text-red-700' : 'text-emerald-700'
+                }`}
+              >
+                {formatBRL(totalEmAberto)}
+              </p>
+              <p className="text-xs text-slate-600 mt-1">
+                Chave PIX: <span className="font-mono-num">{state.configEntidade.chavePixPadrao}</span>
+              </p>
+            </div>
+            <div className="text-xs text-slate-500 sm:text-right">
+              <p>Emissão: {agoraFormatadoBR()}</p>
+              <p>Emissor: {usuarioAtualLabel}</p>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Diálogo de confirmação de Estorno */}
+      <ConfirmDialog
+        open={Boolean(estornoAlvoId)}
+        title="Confirmar estorno de pagamento"
+        description="O estorno não apaga o registro histórico: será gerado um lançamento inverso no caixa geral e o saldo da anuidade será reaberto."
+        confirmLabel="Confirmar estorno"
+        variant="danger"
+        onCancel={() => setEstornoAlvoId(null)}
+        onConfirm={() => {
+          if (estornoAlvoId && motivoEstorno.trim()) {
+            estornarPagamento(estornoAlvoId, motivoEstorno.trim());
+            setEstornoAlvoId(null);
+          }
+        }}
+      >
+        <div>
+          <label htmlFor="motivo-estorno-ficha" className="block text-xs font-medium text-slate-700 mb-1">
+            Motivo obrigatório do estorno
+          </label>
+          <input
+            id="motivo-estorno-ficha"
+            type="text"
+            value={motivoEstorno}
+            onChange={(e) => setMotivoEstorno(e.target.value)}
+            placeholder="Ex.: PIX lançado em duplicidade ou associado incorreto"
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F2744]"
+          />
+        </div>
+      </ConfirmDialog>
+
+      {/* Diálogo de Anonimização LGPD */}
+      <ConfirmDialog
+        open={confirmAnon}
+        title="Anonimizar titular desligado (LGPD art. 18)"
+        description="Nome civil, nome literário, e-mail, telefone, endereço e CPF serão substituídos por dados anonimizados. Os registros financeiros serão mantidos intactos para prestação de contas."
+        confirmLabel="Anonimizar permanentemente"
+        variant="danger"
+        onCancel={() => setConfirmAnon(false)}
+        onConfirm={() => {
+          anonimizarAssociado(assocAtual.matricula, motivoAnon);
+          setConfirmAnon(false);
+        }}
+      >
+        <div>
+          <label htmlFor="motivo-anon-lgpd" className="block text-xs font-medium text-slate-700 mb-1">
+            Justificativa registrada em auditoria
+          </label>
+          <input
+            id="motivo-anon-lgpd"
+            type="text"
+            value={motivoAnon}
+            onChange={(e) => setMotivoAnon(e.target.value)}
+            className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F2744]"
+          />
+        </div>
+      </ConfirmDialog>
+    </div>
+  );
+};

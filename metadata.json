@@ -1,0 +1,8 @@
+{
+  "name": "UBE-MS Gestão Financeira",
+  "description": "Sistema de controle de anuidades, parcelamentos, livro caixa, demonstrativo mensal e cobrança institucional da União Brasileira de Escritores de Mato Grosso do Sul (UBE-MS).",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}

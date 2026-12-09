@@ -1,0 +1,412 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global Safety Net: Default Deny
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Hardened Global Helpers
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isVerifiedUser() {
+      return request.auth != null && request.auth.token.email_verified == true;
+    }
+
+    function isBootstrapAdmin() {
+      return isVerifiedUser() && request.auth.token.email == 'cassiojosems@gmail.com';
+    }
+
+    function userDocExists() {
+      return exists(/databases/$(database)/documents/usuarios/$(request.auth.uid));
+    }
+
+    function userDoc() {
+      return get(/databases/$(database)/documents/usuarios/$(request.auth.uid)).data;
+    }
+
+    function isAdmin() {
+      return isBootstrapAdmin() || (
+        isVerifiedUser() && userDocExists() && userDoc().ativo == true && userDoc().papel == 'admin'
+      );
+    }
+
+    function isTesouraria() {
+      return isAdmin() || (
+        isVerifiedUser() && userDocExists() && userDoc().ativo == true && userDoc().papel == 'tesouraria'
+      );
+    }
+
+    function isAuthorizedStaff() {
+      return isAdmin() || (
+        isVerifiedUser() && userDocExists() && userDoc().ativo == true && userDoc().papel in ['admin', 'tesouraria', 'consulta']
+      );
+    }
+
+    function isOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isOptionalNumber(data, key) {
+      return !(key in data) || (data[key] is number);
+    }
+
+    function isOptionalBool(data, key) {
+      return !(key in data) || (data[key] is bool);
+    }
+
+    // -------------------------------------------------------------------------
+    // Entity Validation Blueprints
+    // -------------------------------------------------------------------------
+    function isValidUsuario(data) {
+      return data.keys().hasAll(['email', 'papel', 'ativo'])
+        && data.keys().hasOnly(['uid', 'email', 'nome', 'papel', 'ativo', 'criadoEm', 'atualizadoEm'])
+        && isOptionalString(data, 'uid', 128)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && isOptionalString(data, 'nome', 160)
+        && data.papel in ['admin', 'tesouraria', 'consulta']
+        && data.ativo is bool
+        && isOptionalString(data, 'criadoEm', 40)
+        && isOptionalString(data, 'atualizadoEm', 40);
+    }
+
+    function isValidAssociado(data) {
+      return data.keys().hasAll(['matricula', 'nomeCivil', 'nomeLiterario', 'categoria', 'status'])
+        && data.keys().hasOnly([
+          'matricula', 'nomeCivil', 'nomeLiterario', 'aniversarioDDMM', 'dataFiliacao',
+          'anoFiliacao', 'regraAnuidade', 'categoria', 'ataIsencao', 'status', 'dataStatus',
+          'email', 'telefone', 'endereco', 'cpf', 'aliases', 'pendenciasCadastro',
+          'observacoes', 'oposicaoComunicacao', 'anonimizado', 'criadoEm', 'atualizadoEm'
+        ])
+        && data.matricula is string && data.matricula.size() >= 1 && data.matricula.size() <= 32
+        && data.nomeCivil is string && data.nomeCivil.size() >= 1 && data.nomeCivil.size() <= 200
+        && data.nomeLiterario is string && data.nomeLiterario.size() >= 1 && data.nomeLiterario.size() <= 200
+        && isOptionalString(data, 'aniversarioDDMM', 10)
+        && isOptionalString(data, 'dataFiliacao', 20)
+        && (!('anoFiliacao' in data) || data.anoFiliacao == null || data.anoFiliacao is number)
+        && (!('regraAnuidade' in data) || data.regraAnuidade in ['NOVO_2024', 'ANTERIOR_2024', ''])
+        && data.categoria in ['Efetivo', 'Honorário/Benemérito', 'Isento por deliberação']
+        && isOptionalString(data, 'ataIsencao', 200)
+        && data.status in ['Ativo', 'Licenciado', 'Desligado', 'A confirmar']
+        && isOptionalString(data, 'dataStatus', 20)
+        && isOptionalString(data, 'email', 200)
+        && isOptionalString(data, 'telefone', 60)
+        && isOptionalString(data, 'endereco', 350)
+        && isOptionalString(data, 'cpf', 20)
+        && (!('aliases' in data) || (data.aliases is list && data.aliases.size() <= 30 && (data.aliases.size() == 0 || data.aliases[0] is string)))
+        && isOptionalString(data, 'pendenciasCadastro', 300)
+        && isOptionalString(data, 'observacoes', 1000)
+        && isOptionalBool(data, 'oposicaoComunicacao')
+        && isOptionalBool(data, 'anonimizado')
+        && isOptionalString(data, 'criadoEm', 40)
+        && isOptionalString(data, 'atualizadoEm', 40);
+    }
+
+    function isValidAnuidade(data) {
+      return data.keys().hasAll([
+          'id', 'matricula', 'nomeLiterario', 'exercicio', 'valorIntegral',
+          'valorDevido', 'valorPago', 'saldo', 'dataVencimento', 'status'
+        ])
+        && data.keys().hasOnly([
+          'id', 'matricula', 'nomeLiterario', 'exercicio', 'valorIntegral',
+          'percentualDesconto', 'motivoDesconto', 'valorDevido', 'valorPago',
+          'saldo', 'dataVencimento', 'status', 'acordoId'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 64
+        && data.matricula is string && data.matricula.size() >= 1 && data.matricula.size() <= 32
+        && data.nomeLiterario is string && data.nomeLiterario.size() >= 1 && data.nomeLiterario.size() <= 200
+        && data.exercicio is number && data.exercicio >= 2000 && data.exercicio <= 2100
+        && data.valorIntegral is number && data.valorIntegral >= 0
+        && isOptionalNumber(data, 'percentualDesconto')
+        && isOptionalString(data, 'motivoDesconto', 200)
+        && data.valorDevido is number && data.valorDevido >= 0
+        && data.valorPago is number && data.valorPago >= 0
+        && data.saldo is number && data.saldo >= 0
+        && data.dataVencimento is string && data.dataVencimento.size() <= 20
+        && data.status in ['Isento', 'Quitada', 'Parcial', 'Em aberto', 'Vencida']
+        && isOptionalString(data, 'acordoId', 64);
+    }
+
+    function isValidParcela(data) {
+      return data.keys().hasAll([
+          'id', 'anuidadeId', 'matricula', 'exercicio', 'numero',
+          'totalParcelas', 'vencimento', 'valor', 'valorPago', 'status'
+        ])
+        && data.keys().hasOnly([
+          'id', 'anuidadeId', 'acordoId', 'matricula', 'exercicio', 'numero',
+          'totalParcelas', 'vencimento', 'valor', 'valorPago', 'dataPagamento',
+          'formaPagamento', 'status', 'lancamentoCaixaId', 'reciboNumero', 'motivoEstorno'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
+        && data.anuidadeId is string && data.anuidadeId.size() >= 1 && data.anuidadeId.size() <= 64
+        && isOptionalString(data, 'acordoId', 64)
+        && data.matricula is string && data.matricula.size() >= 1 && data.matricula.size() <= 32
+        && data.exercicio is number
+        && data.numero is number && data.numero >= 1
+        && data.totalParcelas is number && data.totalParcelas >= 1
+        && data.vencimento is string && data.vencimento.size() <= 20
+        && data.valor is number && data.valor >= 0
+        && data.valorPago is number && data.valorPago >= 0
+        && isOptionalString(data, 'dataPagamento', 20)
+        && (!('formaPagamento' in data) || data.formaPagamento in ['PIX', 'Dinheiro', 'Transferência', 'Boleto', ''])
+        && data.status in ['Paga', 'A vencer', 'Vencida', 'Cancelada']
+        && isOptionalString(data, 'lancamentoCaixaId', 80)
+        && isOptionalString(data, 'reciboNumero', 40)
+        && isOptionalString(data, 'motivoEstorno', 300);
+    }
+
+    function isValidLancamento(data) {
+      return data.keys().hasAll([
+          'id', 'data', 'tipo', 'conta', 'categoria', 'centroCusto',
+          'historico', 'valor', 'conciliado', 'origem'
+        ])
+        && data.keys().hasOnly([
+          'id', 'data', 'tipo', 'conta', 'contaDestino', 'categoria', 'centroCusto',
+          'historico', 'documento', 'cpfCnpjContraparte', 'nomeContraparte',
+          'valor', 'parcelaId', 'comprovanteUrl', 'conciliado', 'origem', 'estornoDeId'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
+        && data.data is string && data.data.size() >= 8 && data.data.size() <= 20
+        && data.tipo in ['Entrada', 'Saída', 'Transferência']
+        && data.conta is string && data.conta.size() >= 1 && data.conta.size() <= 120
+        && isOptionalString(data, 'contaDestino', 120)
+        && data.categoria is string && data.categoria.size() >= 1 && data.categoria.size() <= 160
+        && data.centroCusto is string && data.centroCusto.size() >= 1 && data.centroCusto.size() <= 160
+        && data.historico is string && data.historico.size() <= 400
+        && isOptionalString(data, 'documento', 120)
+        && isOptionalString(data, 'cpfCnpjContraparte', 30)
+        && isOptionalString(data, 'nomeContraparte', 200)
+        && data.valor is number && data.valor >= 0
+        && isOptionalString(data, 'parcelaId', 80)
+        && isOptionalString(data, 'comprovanteUrl', 500)
+        && data.conciliado is bool
+        && data.origem in ['Manual', 'Import extrato', 'Baixa de parcela', 'Estorno']
+        && isOptionalString(data, 'estornoDeId', 80);
+    }
+
+    function isValidPlanoConta(data) {
+      return data.keys().hasAll(['id', 'nome', 'grupo', 'ativo'])
+        && data.keys().hasOnly(['id', 'nome', 'grupo', 'ativo'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
+        && data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 160
+        && data.grupo in ['Receita', 'Despesa']
+        && data.ativo is bool;
+    }
+
+    function isValidConfigExercicio(data) {
+      return data.keys().hasAll([
+          'ano', 'valorIntegral', 'dataVencimento', 'percentualDesconto2oAno',
+          'permiteParcelamento', 'maxParcelas'
+        ])
+        && data.keys().hasOnly([
+          'ano', 'valorIntegral', 'dataVencimento', 'percentualDesconto2oAno',
+          'exercicioInicialCobranca', 'permiteParcelamento', 'maxParcelas',
+          'aplicarMultaJuros', 'chavePix', 'textoCobranca', 'diasTravaCobranca'
+        ])
+        && data.ano is number && data.ano >= 2020 && data.ano <= 2100
+        && data.valorIntegral is number && data.valorIntegral >= 0
+        && data.dataVencimento is string && data.dataVencimento.size() <= 20
+        && data.percentualDesconto2oAno is number && data.percentualDesconto2oAno >= 0 && data.percentualDesconto2oAno <= 100
+        && isOptionalNumber(data, 'exercicioInicialCobranca')
+        && data.permiteParcelamento is bool
+        && data.maxParcelas is number && data.maxParcelas >= 1 && data.maxParcelas <= 36
+        && isOptionalBool(data, 'aplicarMultaJuros')
+        && isOptionalString(data, 'chavePix', 200)
+        && isOptionalString(data, 'textoCobranca', 2500)
+        && isOptionalNumber(data, 'diasTravaCobranca');
+    }
+
+    function isValidConfigEntidade(data) {
+      return data.keys().hasAll(['nome', 'sigla', 'emailTesouraria'])
+        && data.keys().hasOnly([
+          'nome', 'sigla', 'cnpj', 'endereco', 'emailTesouraria', 'telefoneTesouraria',
+          'chavePixPadrao', 'baseLegalLgpd', 'provedorEmail', 'emailJsConfig',
+          'contasBancarias', 'centrosCusto', 'saldosAbertura', 'sequenciaRecibos',
+          'layoutsExtrato'
+        ])
+        && data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 200
+        && data.sigla is string && data.sigla.size() >= 1 && data.sigla.size() <= 40
+        && isOptionalString(data, 'cnpj', 30)
+        && isOptionalString(data, 'endereco', 300)
+        && data.emailTesouraria is string && data.emailTesouraria.size() <= 200
+        && isOptionalString(data, 'telefoneTesouraria', 60)
+        && isOptionalString(data, 'chavePixPadrao', 200)
+        && isOptionalString(data, 'baseLegalLgpd', 2500)
+        && (!('provedorEmail' in data) || data.provedorEmail in ['emailjs', 'firebase_trigger', 'manual']);
+    }
+
+    function isValidCobranca(data) {
+      return data.keys().hasAll(['id', 'data', 'usuario', 'exerciciosCobrados', 'destinatarios', 'provedorUsado'])
+        && data.keys().hasOnly(['id', 'data', 'usuario', 'exerciciosCobrados', 'destinatarios', 'provedorUsado'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
+        && data.data is string && data.data.size() <= 40
+        && data.usuario is string && data.usuario.size() <= 200
+        && data.exerciciosCobrados is list && data.exerciciosCobrados.size() <= 20
+        && (data.exerciciosCobrados.size() == 0 || data.exerciciosCobrados[0] is number)
+        && data.destinatarios is list && data.destinatarios.size() <= 300
+        && (data.destinatarios.size() == 0 || data.destinatarios[0] is map)
+        && data.provedorUsado in ['emailjs', 'firebase_trigger', 'manual'];
+    }
+
+    function isValidVinculoPendente(data) {
+      return data.keys().hasAll(['id', 'nomeOrigem', 'origem', 'confianca', 'resolvido'])
+        && data.keys().hasOnly([
+          'id', 'nomeOrigem', 'origem', 'exercicios', 'matriculaSugerida',
+          'nomeSugerido', 'confianca', 'resolvido', 'matriculaVinculada'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
+        && data.nomeOrigem is string && data.nomeOrigem.size() >= 1 && data.nomeOrigem.size() <= 200
+        && data.origem is string && data.origem.size() <= 120
+        && isOptionalString(data, 'exercicios', 100)
+        && isOptionalString(data, 'matriculaSugerida', 32)
+        && isOptionalString(data, 'nomeSugerido', 200)
+        && data.confianca in ['exato', 'provavel', 'nao encontrado']
+        && data.resolvido is bool
+        && isOptionalString(data, 'matriculaVinculada', 32);
+    }
+
+    function isValidAuditoria(data) {
+      return data.keys().hasAll(['id', 'quem', 'uid', 'quando', 'acao', 'colecao', 'docId'])
+        && data.keys().hasOnly(['id', 'quem', 'uid', 'quando', 'acao', 'colecao', 'docId', 'resumo', 'antes', 'depois'])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
+        && data.quem is string && data.quem.size() <= 200
+        && data.uid == request.auth.uid
+        && data.quando is string && data.quando.size() <= 40
+        && data.acao is string && data.acao.size() <= 100
+        && data.colecao is string && data.colecao.size() <= 60
+        && data.docId is string && data.docId.size() <= 128
+        && isOptionalString(data, 'resumo', 500)
+        && isOptionalString(data, 'antes', 4000)
+        && isOptionalString(data, 'depois', 4000);
+    }
+
+    function isValidMailTrigger(data) {
+      return data.keys().hasAll(['to', 'message', 'criadoPorUid'])
+        && data.keys().hasOnly(['to', 'message', 'criadoPorUid', 'criadoEm'])
+        && data.to is string && data.to.size() >= 3 && data.to.size() <= 200
+        && data.message is map
+        && data.criadoPorUid == request.auth.uid
+        && isOptionalString(data, 'criadoEm', 40);
+    }
+
+    // -------------------------------------------------------------------------
+    // Collection Rules
+    // -------------------------------------------------------------------------
+    match /usuarios/{uid} {
+      allow get: if isVerifiedUser() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerifiedUser() && isValidId(uid) && isValidUsuario(incoming()) && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(uid) && isValidUsuario(incoming()) && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['email', 'nome', 'papel', 'ativo', 'atualizadoEm']);
+      allow delete: if isVerifiedUser() && isValidId(uid) && isAdmin() && request.auth.uid != uid;
+    }
+
+    match /associados/{matricula} {
+      allow get: if isVerifiedUser() && isValidId(matricula) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(matricula) && isValidAssociado(incoming()) && isTesouraria();
+      allow update: if isVerifiedUser() && isValidId(matricula) && isValidAssociado(incoming()) && isTesouraria()
+        && incoming().matricula == existing().matricula;
+      allow delete: if isVerifiedUser() && isValidId(matricula) && isAdmin();
+    }
+
+    match /anuidades/{anuidadeId} {
+      allow get: if isVerifiedUser() && isValidId(anuidadeId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(anuidadeId) && isValidAnuidade(incoming()) && isTesouraria();
+      allow update: if isVerifiedUser() && isValidId(anuidadeId) && isValidAnuidade(incoming()) && isTesouraria()
+        && incoming().id == existing().id && incoming().matricula == existing().matricula && incoming().exercicio == existing().exercicio;
+      allow delete: if isVerifiedUser() && isValidId(anuidadeId) && isAdmin();
+    }
+
+    match /parcelas/{parcelaId} {
+      allow get: if isVerifiedUser() && isValidId(parcelaId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(parcelaId) && isValidParcela(incoming()) && isTesouraria();
+      allow update: if isVerifiedUser() && isValidId(parcelaId) && isValidParcela(incoming()) && isTesouraria()
+        && incoming().id == existing().id;
+      allow delete: if isVerifiedUser() && isValidId(parcelaId) && isAdmin();
+    }
+
+    match /lancamentos/{lancamentoId} {
+      allow get: if isVerifiedUser() && isValidId(lancamentoId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(lancamentoId) && isValidLancamento(incoming()) && isTesouraria();
+      allow update: if isVerifiedUser() && isValidId(lancamentoId) && isValidLancamento(incoming()) && isTesouraria()
+        && incoming().id == existing().id;
+      allow delete: if isVerifiedUser() && isValidId(lancamentoId) && isAdmin();
+    }
+
+    match /planoContas/{contaId} {
+      allow get: if isVerifiedUser() && isValidId(contaId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(contaId) && isValidPlanoConta(incoming()) && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(contaId) && isValidPlanoConta(incoming()) && isAdmin()
+        && incoming().id == existing().id;
+      allow delete: if isVerifiedUser() && isValidId(contaId) && isAdmin();
+    }
+
+    match /configExercicios/{ano} {
+      allow get: if isVerifiedUser() && isValidId(ano) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(ano) && isValidConfigExercicio(incoming()) && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(ano) && isValidConfigExercicio(incoming()) && isAdmin()
+        && incoming().ano == existing().ano;
+      allow delete: if isVerifiedUser() && isValidId(ano) && isAdmin();
+    }
+
+    match /config/{docId} {
+      allow get: if isVerifiedUser() && isValidId(docId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(docId) && isValidConfigEntidade(incoming()) && isAdmin();
+      allow update: if isVerifiedUser() && isValidId(docId) && isValidConfigEntidade(incoming()) && isAdmin();
+      allow delete: if false;
+    }
+
+    match /cobrancas/{cobrancaId} {
+      allow get: if isVerifiedUser() && isValidId(cobrancaId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(cobrancaId) && isValidCobranca(incoming()) && isTesouraria();
+      allow update: if isVerifiedUser() && isValidId(cobrancaId) && isValidCobranca(incoming()) && isTesouraria()
+        && incoming().id == existing().id;
+      allow delete: if false;
+    }
+
+    match /vinculosPendentes/{vinculoId} {
+      allow get: if isVerifiedUser() && isValidId(vinculoId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(vinculoId) && isValidVinculoPendente(incoming()) && isTesouraria();
+      allow update: if isVerifiedUser() && isValidId(vinculoId) && isValidVinculoPendente(incoming()) && isTesouraria()
+        && incoming().id == existing().id;
+      allow delete: if isVerifiedUser() && isValidId(vinculoId) && isAdmin();
+    }
+
+    match /auditoria/{auditId} {
+      allow get: if isVerifiedUser() && isValidId(auditId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(auditId) && isValidAuditoria(incoming()) && isTesouraria();
+      allow update, delete: if false;
+    }
+
+    match /mail/{mailId} {
+      allow get: if isVerifiedUser() && isValidId(mailId) && isTesouraria();
+      allow list: if isTesouraria();
+      allow create: if isVerifiedUser() && isValidId(mailId) && isValidMailTrigger(incoming()) && isTesouraria();
+      allow update, delete: if false;
+    }
+  }
+}

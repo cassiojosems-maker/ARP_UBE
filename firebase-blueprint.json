@@ -1,0 +1,275 @@
+{
+  "entities": {
+    "Usuario": {
+      "title": "Usuario",
+      "description": "Usuário autorizado da diretoria ou tesouraria da UBE-MS com controle de acesso RBAC.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "nome": { "type": "string", "maxLength": 160 },
+        "papel": { "type": "string", "enum": ["admin", "tesouraria", "consulta"] },
+        "ativo": { "type": "boolean" },
+        "criadoEm": { "type": "string", "maxLength": 40 },
+        "atualizadoEm": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["email", "papel", "ativo"]
+    },
+    "Associado": {
+      "title": "Associado",
+      "description": "Cadastro de associado da UBE-MS identificado por matrícula.",
+      "type": "object",
+      "properties": {
+        "matricula": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nomeCivil": { "type": "string", "maxLength": 200 },
+        "nomeLiterario": { "type": "string", "maxLength": 200 },
+        "aniversarioDDMM": { "type": "string", "maxLength": 10 },
+        "dataFiliacao": { "type": "string", "maxLength": 20 },
+        "anoFiliacao": { "type": "number" },
+        "regraAnuidade": { "type": "string", "enum": ["NOVO_2024", "ANTERIOR_2024", ""] },
+        "categoria": { "type": "string", "enum": ["Efetivo", "Honorário/Benemérito", "Isento por deliberação"] },
+        "ataIsencao": { "type": "string", "maxLength": 200 },
+        "status": { "type": "string", "enum": ["Ativo", "Licenciado", "Desligado", "A confirmar"] },
+        "dataStatus": { "type": "string", "maxLength": 20 },
+        "email": { "type": "string", "maxLength": 200 },
+        "telefone": { "type": "string", "maxLength": 60 },
+        "endereco": { "type": "string", "maxLength": 350 },
+        "cpf": { "type": "string", "maxLength": 20 },
+        "aliases": { "type": "array" },
+        "pendenciasCadastro": { "type": "string", "maxLength": 300 },
+        "observacoes": { "type": "string", "maxLength": 1000 },
+        "oposicaoComunicacao": { "type": "boolean" },
+        "anonimizado": { "type": "boolean" },
+        "criadoEm": { "type": "string", "maxLength": 40 },
+        "atualizadoEm": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["matricula", "nomeCivil", "nomeLiterario", "categoria", "status"]
+    },
+    "Anuidade": {
+      "title": "Anuidade",
+      "description": "Obrigação anual de um associado em um exercício civil específico (valores em centavos).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matricula": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nomeLiterario": { "type": "string", "maxLength": 200 },
+        "exercicio": { "type": "number" },
+        "valorIntegral": { "type": "number" },
+        "percentualDesconto": { "type": "number" },
+        "motivoDesconto": { "type": "string", "maxLength": 200 },
+        "valorDevido": { "type": "number" },
+        "valorPago": { "type": "number" },
+        "saldo": { "type": "number" },
+        "dataVencimento": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "enum": ["Isento", "Quitada", "Parcial", "Em aberto", "Vencida"] },
+        "acordoId": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "matricula", "nomeLiterario", "exercicio", "valorIntegral", "valorDevido", "valorPago", "saldo", "dataVencimento", "status"]
+    },
+    "Parcela": {
+      "title": "Parcela",
+      "description": "Parcela de pagamento ou acordo de anuidade (valores em centavos).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "anuidadeId": { "type": "string", "maxLength": 64 },
+        "acordoId": { "type": "string", "maxLength": 64 },
+        "matricula": { "type": "string", "maxLength": 32 },
+        "exercicio": { "type": "number" },
+        "numero": { "type": "number" },
+        "totalParcelas": { "type": "number" },
+        "vencimento": { "type": "string", "maxLength": 20 },
+        "valor": { "type": "number" },
+        "valorPago": { "type": "number" },
+        "dataPagamento": { "type": "string", "maxLength": 20 },
+        "formaPagamento": { "type": "string", "enum": ["PIX", "Dinheiro", "Transferência", "Boleto", ""] },
+        "status": { "type": "string", "enum": ["Paga", "A vencer", "Vencida", "Cancelada"] },
+        "lancamentoCaixaId": { "type": "string", "maxLength": 80 },
+        "reciboNumero": { "type": "string", "maxLength": 40 },
+        "motivoEstorno": { "type": "string", "maxLength": 300 }
+      },
+      "required": ["id", "anuidadeId", "matricula", "exercicio", "numero", "totalParcelas", "vencimento", "valor", "valorPago", "status"]
+    },
+    "Lancamento": {
+      "title": "Lancamento",
+      "description": "Lançamento no caixa geral da UBE-MS (valores positivos em centavos).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "data": { "type": "string", "maxLength": 20 },
+        "tipo": { "type": "string", "enum": ["Entrada", "Saída", "Transferência"] },
+        "conta": { "type": "string", "maxLength": 120 },
+        "contaDestino": { "type": "string", "maxLength": 120 },
+        "categoria": { "type": "string", "maxLength": 160 },
+        "centroCusto": { "type": "string", "maxLength": 160 },
+        "historico": { "type": "string", "maxLength": 400 },
+        "documento": { "type": "string", "maxLength": 120 },
+        "cpfCnpjContraparte": { "type": "string", "maxLength": 30 },
+        "nomeContraparte": { "type": "string", "maxLength": 200 },
+        "valor": { "type": "number" },
+        "parcelaId": { "type": "string", "maxLength": 80 },
+        "comprovanteUrl": { "type": "string", "maxLength": 500 },
+        "conciliado": { "type": "boolean" },
+        "origem": { "type": "string", "enum": ["Manual", "Import extrato", "Baixa de parcela", "Estorno"] },
+        "estornoDeId": { "type": "string", "maxLength": 80 }
+      },
+      "required": ["id", "data", "tipo", "conta", "categoria", "centroCusto", "historico", "valor", "conciliado", "origem"]
+    },
+    "PlanoConta": {
+      "title": "PlanoConta",
+      "description": "Rubrica do plano de contas de receitas e despesas da UBE-MS.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nome": { "type": "string", "maxLength": 160 },
+        "grupo": { "type": "string", "enum": ["Receita", "Despesa"] },
+        "ativo": { "type": "boolean" }
+      },
+      "required": ["id", "nome", "grupo", "ativo"]
+    },
+    "ConfigExercicio": {
+      "title": "ConfigExercicio",
+      "description": "Parâmetros configuráveis de anuidade por exercício civil.",
+      "type": "object",
+      "properties": {
+        "ano": { "type": "number" },
+        "valorIntegral": { "type": "number" },
+        "dataVencimento": { "type": "string", "maxLength": 20 },
+        "percentualDesconto2oAno": { "type": "number" },
+        "exercicioInicialCobranca": { "type": "number" },
+        "permiteParcelamento": { "type": "boolean" },
+        "maxParcelas": { "type": "number" },
+        "aplicarMultaJuros": { "type": "boolean" },
+        "chavePix": { "type": "string", "maxLength": 200 },
+        "textoCobranca": { "type": "string", "maxLength": 2500 },
+        "diasTravaCobranca": { "type": "number" }
+      },
+      "required": ["ano", "valorIntegral", "dataVencimento", "percentualDesconto2oAno", "permiteParcelamento", "maxParcelas"]
+    },
+    "ConfigEntidade": {
+      "title": "ConfigEntidade",
+      "description": "Dados institucionais da UBE-MS, contas bancárias, centros de custo, provedores de e-mail e base legal LGPD.",
+      "type": "object",
+      "properties": {
+        "nome": { "type": "string", "maxLength": 200 },
+        "sigla": { "type": "string", "maxLength": 40 },
+        "cnpj": { "type": "string", "maxLength": 30 },
+        "endereco": { "type": "string", "maxLength": 300 },
+        "emailTesouraria": { "type": "string", "maxLength": 200 },
+        "telefoneTesouraria": { "type": "string", "maxLength": 60 },
+        "chavePixPadrao": { "type": "string", "maxLength": 200 },
+        "baseLegalLgpd": { "type": "string", "maxLength": 2000 },
+        "provedorEmail": { "type": "string", "enum": ["emailjs", "firebase_trigger", "manual"] }
+      },
+      "required": ["nome", "sigla", "emailTesouraria"]
+    },
+    "Cobranca": {
+      "title": "Cobranca",
+      "description": "Registro de lote de cobrança por e-mail disparado sob comando da tesouraria.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "data": { "type": "string", "maxLength": 40 },
+        "usuario": { "type": "string", "maxLength": 200 },
+        "exerciciosCobrados": { "type": "array" },
+        "destinatarios": { "type": "array" },
+        "provedorUsado": { "type": "string", "enum": ["emailjs", "firebase_trigger", "manual"] }
+      },
+      "required": ["id", "data", "usuario", "exerciciosCobrados", "destinatarios", "provedorUsado"]
+    },
+    "VinculoPendente": {
+      "title": "VinculoPendente",
+      "description": "Nome encontrado em planilha ou extrato aguardando confirmação de vínculo com matrícula.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "nomeOrigem": { "type": "string", "maxLength": 200 },
+        "origem": { "type": "string", "maxLength": 120 },
+        "exercicios": { "type": "string", "maxLength": 100 },
+        "matriculaSugerida": { "type": "string", "maxLength": 32 },
+        "nomeSugerido": { "type": "string", "maxLength": 200 },
+        "confianca": { "type": "string", "enum": ["exato", "provavel", "nao encontrado"] },
+        "resolvido": { "type": "boolean" },
+        "matriculaVinculada": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "nomeOrigem", "origem", "confianca", "resolvido"]
+    },
+    "Auditoria": {
+      "title": "Auditoria",
+      "description": "Trilha de auditoria imutável (LGPD art. 37) para todas as operações financeiras e cadastrais.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "quem": { "type": "string", "maxLength": 200 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "quando": { "type": "string", "maxLength": 40 },
+        "acao": { "type": "string", "maxLength": 100 },
+        "colecao": { "type": "string", "maxLength": 60 },
+        "docId": { "type": "string", "maxLength": 128 },
+        "resumo": { "type": "string", "maxLength": 500 }
+      },
+      "required": ["id", "quem", "quando", "acao", "colecao", "docId"]
+    },
+    "MailTrigger": {
+      "title": "MailTrigger",
+      "description": "Documento de fila para Firebase Extension Trigger Email from Firestore.",
+      "type": "object",
+      "properties": {
+        "to": { "type": "string", "maxLength": 200 },
+        "message": { "type": "object" },
+        "criadoPorUid": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["to", "message", "criadoPorUid"]
+    }
+  },
+  "firestore": {
+    "/usuarios/{uid}": {
+      "schema": { "$ref": "#/entities/Usuario" },
+      "description": "Perfis de acesso RBAC (admin, tesouraria, consulta)"
+    },
+    "/associados/{matricula}": {
+      "schema": { "$ref": "#/entities/Associado" },
+      "description": "Cadastro de associados da UBE-MS"
+    },
+    "/anuidades/{anuidadeId}": {
+      "schema": { "$ref": "#/entities/Anuidade" },
+      "description": "Anuidades por exercício civil e matrícula"
+    },
+    "/parcelas/{parcelaId}": {
+      "schema": { "$ref": "#/entities/Parcela" },
+      "description": "Parcelas e acordos de pagamento das anuidades"
+    },
+    "/lancamentos/{lancamentoId}": {
+      "schema": { "$ref": "#/entities/Lancamento" },
+      "description": "Livro caixa geral (entradas, saídas e transferências)"
+    },
+    "/planoContas/{contaId}": {
+      "schema": { "$ref": "#/entities/PlanoConta" },
+      "description": "Plano de contas de receitas e despesas"
+    },
+    "/configExercicios/{ano}": {
+      "schema": { "$ref": "#/entities/ConfigExercicio" },
+      "description": "Parâmetros de anuidade configuráveis por exercício"
+    },
+    "/config/{docId}": {
+      "schema": { "$ref": "#/entities/ConfigEntidade" },
+      "description": "Configuração institucional, contas, centros de custo e LGPD"
+    },
+    "/cobrancas/{cobrancaId}": {
+      "schema": { "$ref": "#/entities/Cobranca" },
+      "description": "Histórico de envios de cobrança por e-mail"
+    },
+    "/vinculosPendentes/{vinculoId}": {
+      "schema": { "$ref": "#/entities/VinculoPendente" },
+      "description": "Fila de conciliação de nomes de planilhas/extratos"
+    },
+    "/auditoria/{auditId}": {
+      "schema": { "$ref": "#/entities/Auditoria" },
+      "description": "Registro imutável de auditoria (somente criação)"
+    },
+    "/mail/{mailId}": {
+      "schema": { "$ref": "#/entities/MailTrigger" },
+      "description": "Fila de envio de e-mails para Firebase Extension Trigger Email"
+    }
+  }
+}
