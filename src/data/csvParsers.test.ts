@@ -95,8 +95,12 @@ UBE-0026;Elias Borges de Campos;Elias Borges;24/11;2004-04-13;2004;ANTERIOR_2024
   assert.equal(contraparte.nomePagador, 'ELIAS BORGES D');
 });
 
-test('Extrato BB 2026 atualizado (até 09/12/2026) + Demonstrativo 2026 fecham DRE ao centavo', () => {
+test('Extrato BB 2026 atualizado (até 09/12/2026) + Demonstrativo 2026 fecham DRE ao centavo', (t) => {
   const baseDir = path.resolve(process.cwd(), 'public/assets/aistudio');
+  if (!fs.existsSync(path.join(baseDir, 'associados_limpo_6cb7ac41.csv'))) {
+    t.skip('CSVs reais removidos do bundle público (Bloco A1)');
+    return;
+  }
   const assocCsv = fs.readFileSync(path.join(baseDir, 'associados_limpo_6cb7ac41.csv'), 'utf-8');
   const ext2026Csv = fs.readFileSync(
     path.join(baseDir, 'Demonstra__o_UBE_2025_extrato_2026_54f4312d.csv'),
@@ -186,8 +190,16 @@ test('Extrato BB 2026 atualizado (até 09/12/2026) + Demonstrativo 2026 fecham D
   assert.equal(det2026?.custodiantes.length, 2);
 });
 
-test('Prestação de Contas 2024 fecha DRE ao centavo (Diferença = 0 em todos os 12 meses)', () => {
+test('Prestação de Contas 2024 fecha DRE ao centavo (Diferença = 0 em todos os 12 meses)', (t) => {
   const baseDir = path.resolve(process.cwd(), 'public/assets/aistudio');
+  if (
+    !fs.existsSync(
+      path.join(baseDir, 'Demonstra__o_UBE_2024_Presta__o_de_contas_2024_032b8a5d.csv')
+    )
+  ) {
+    t.skip('CSVs reais removidos do bundle público (Bloco A1)');
+    return;
+  }
   const dre2024Csv = fs.readFileSync(
     path.join(baseDir, 'Demonstra__o_UBE_2024_Presta__o_de_contas_2024_032b8a5d.csv'),
     'utf-8'
@@ -222,8 +234,16 @@ test('Prestação de Contas 2024 fecha DRE ao centavo (Diferença = 0 em todos o
   assert.equal(detalhamentoCaixa?.totalCentavos, 58656);
 });
 
-test('Prestação de Contas 2025 fecha DRE ao centavo (Diferença = 0 em todos os 12 meses)', () => {
+test('Prestação de Contas 2025 fecha DRE ao centavo (Diferença = 0 em todos os 12 meses)', (t) => {
   const baseDir = path.resolve(process.cwd(), 'public/assets/aistudio');
+  if (
+    !fs.existsSync(
+      path.join(baseDir, 'Demonstra__o_UBE_2025_Presta__o_de_contas_2025_f860635b.csv')
+    )
+  ) {
+    t.skip('CSVs reais removidos do bundle público (Bloco A1)');
+    return;
+  }
   const dre2025Csv = fs.readFileSync(
     path.join(baseDir, 'Demonstra__o_UBE_2025_Presta__o_de_contas_2025_f860635b.csv'),
     'utf-8'

@@ -54,7 +54,11 @@ test('Ignora arquivos de rascunho (*_Rascunho.csv e *_Planilha2.csv)', () => {
   assert.equal(isArquivoRascunho('CAIXA_UBE_-_2022_JAN.csv'), false);
 });
 
-test('CAIXA UBE 2022 (12 meses): detecta todas as anomalias conhecidas sem corrigir sozinho e confere saldos', () => {
+test('CAIXA UBE 2022 (12 meses): detecta todas as anomalias conhecidas sem corrigir sozinho e confere saldos', (t) => {
+  if (!fs.existsSync(path.join(ASSETS_DIR, 'associados_limpo_6cb7ac41.csv'))) {
+    t.skip('CSVs reais removidos do bundle público (Bloco A1)');
+    return;
+  }
   const assocText = fs.readFileSync(path.join(ASSETS_DIR, 'associados_limpo_6cb7ac41.csv'), 'utf8');
   const deParaText = fs.readFileSync(path.join(ASSETS_DIR, 'de_para_nomes_anuidades_78d903c0.csv'), 'utf8');
   const associados = parseAssociadosLimpoCSV(assocText);
@@ -160,7 +164,11 @@ test('CAIXA UBE 2022 (12 meses): detecta todas as anomalias conhecidas sem corri
   assert.ok(res.vinculosPendentesSugeridos.length > 0);
 });
 
-test('Encadeamento 2022 + 2023 (24 meses) sinaliza divergência DEZ/2022 → JAN/2023 sem bloquear importação', () => {
+test('Encadeamento 2022 + 2023 (24 meses) sinaliza divergência DEZ/2022 → JAN/2023 sem bloquear importação', (t) => {
+  if (!fs.existsSync(path.join(ASSETS_DIR, ARQUIVOS_2022[0]))) {
+    t.skip('CSVs reais removidos do bundle público (Bloco A1)');
+    return;
+  }
   const res = parseCaixaHistoricoCSVs({
     arquivos: [...lerArquivos(ARQUIVOS_2022), ...lerArquivos(ARQUIVOS_2023)],
     associados: [],
