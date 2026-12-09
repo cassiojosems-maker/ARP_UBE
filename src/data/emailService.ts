@@ -154,12 +154,31 @@ export class ManualMailtoProvider implements EmailProvider {
   }
 }
 
+/**
+ * Adaptador 4: Apps Script (Gmail UBE-MS) — modo assíncrono via exportação/importação de CSV.
+ */
+export class AppsScriptExportProvider implements EmailProvider {
+  readonly tipo: ProvedorEmailTipo = 'apps_script';
+
+  async send(): Promise<EmailSendResult> {
+    return {
+      success: false,
+      provider: 'apps_script',
+      mode: 'manual_mailto',
+      error:
+        'No modo Apps Script (Gmail UBE), o app não dispara e-mails diretamente: use "Exportar fila para Apps Script" e depois "Importar retorno do Apps Script".',
+    };
+  }
+}
+
 export function createEmailProvider(config: ConfigEntidade): EmailProvider {
   switch (config.provedorEmail) {
     case 'firebase_trigger':
       return new FirebaseTriggerEmailProvider();
     case 'manual':
       return new ManualMailtoProvider();
+    case 'apps_script':
+      return new AppsScriptExportProvider();
     case 'emailjs':
     default:
       return new EmailJsProvider(config);

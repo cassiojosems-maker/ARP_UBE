@@ -19,7 +19,15 @@ import {
   collection,
   query,
   limit,
+  orderBy,
+  startAfter,
+  where,
+  documentId,
   writeBatch,
+  runTransaction,
+  QueryDocumentSnapshot,
+  DocumentData,
+  QueryConstraint,
 } from 'firebase/firestore';
 import firebaseConfig from '../../firebase-applet-config.json';
 import {
@@ -30,6 +38,7 @@ import {
   Cobranca,
   ConfigEntidade,
   ConfigExercicio,
+  CreditoAssociado,
   Lancamento,
   PapelUsuario,
   Parcela,
@@ -42,6 +51,11 @@ import {
   extractSanitizedErrorMessage,
   recordFirestoreDebug,
 } from './firestoreDebugLog';
+import {
+  extrairEventosAssociado,
+  filtrarAuditoria,
+  FiltrosAuditoria,
+} from '../domain/auditoriaExport';
 
 export enum OperationType {
   CREATE = 'create',
@@ -339,6 +353,8 @@ function stripUndefined<T>(obj: T): T {
   return JSON.parse(JSON.stringify(obj));
 }
 
+const PAGE_SIZE_LEITURA = 500;
+
 export async function carregarEstadoFirestore(): Promise<Partial<AppDataState> | null> {
   if (!db || !auth?.currentUser) {
     recordFirestoreDebug({
@@ -353,24 +369,42 @@ export async function carregarEstadoFirestore(): Promise<Partial<AppDataState> |
 
   const t0 = performance.now();
 
-  const fetchCol = async <T,>(colName: string, maxDocs = 500): Promise<T[]> => {
+  // Leitura completa paginada (orderBy(documentId()) + startAfter, páginas de 500) sem truncar
+  const fetchAllPaginated = async <T,>(colName: string): Promise<T[]> => {
     const colT0 = performance.now();
+    const resultado: T[] = [];
+    let paginas = 0;
+    let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+
     try {
-      const q = query(collection(db!, colName), limit(maxDocs));
-      const snap = await getDocs(q);
+      while (true) {
+        const constraints: QueryConstraint[] = [
+          orderBy(documentId()),
+          ...(cursor ? [startAfter(cursor)] : []),
+          limit(PAGE_SIZE_LEITURA),
+        ];
+        const snap = await getDocs(query(collection(db!, colName), ...constraints));
+        paginas++;
+        for (const d of snap.docs) {
+          resultado.push(d.data() as T);
+        }
+        if (snap.size < PAGE_SIZE_LEITURA) break;
+        cursor = snap.docs[snap.docs.length - 1];
+      }
+
       recordFirestoreDebug({
         categoria: 'leitura',
-        operacao: 'getDocs',
+        operacao: 'getDocs(paginado)',
         caminho: colName,
         status: 'sucesso',
         duracaoMs: Math.round(performance.now() - colT0),
-        detalhe: `${snap.size} documento(s) lido(s).`,
+        detalhe: `${resultado.length} documento(s) lido(s) em ${paginas} página(s) (leitura completa).`,
       });
-      return snap.docs.map((d) => d.data() as T);
+      return resultado;
     } catch (error) {
       recordFirestoreDebug({
         categoria: 'leitura',
-        operacao: 'getDocs',
+        operacao: 'getDocs(paginado)',
         caminho: colName,
         status: 'erro',
         duracaoMs: Math.round(performance.now() - colT0),
@@ -381,26 +415,58 @@ export async function carregarEstadoFirestore(): Promise<Partial<AppDataState> |
     }
   };
 
+  // Cache local da auditoria: 300 eventos mais recentes (consulta completa é paginada na tela de Auditoria)
+  const fetchAuditoriaRecente = async (): Promise<Auditoria[]> => {
+    const colT0 = performance.now();
+    try {
+      const q = query(collection(db!, 'auditoria'), orderBy('quando', 'desc'), limit(300));
+      const snap = await getDocs(q);
+      const list = snap.docs.map((d) => d.data() as Auditoria);
+      recordFirestoreDebug({
+        categoria: 'leitura',
+        operacao: 'getDocs(cache-300)',
+        caminho: 'auditoria',
+        status: 'sucesso',
+        duracaoMs: Math.round(performance.now() - colT0),
+        detalhe: `${list.length} evento(s) recente(s) carregado(s) no cache local.`,
+      });
+      return list;
+    } catch (error) {
+      recordFirestoreDebug({
+        categoria: 'leitura',
+        operacao: 'getDocs(cache-300)',
+        caminho: 'auditoria',
+        status: 'erro',
+        duracaoMs: Math.round(performance.now() - colT0),
+        codigoErro: extractFirebaseErrorCode(error),
+        detalhe: `Falha ao ler auditoria recente: ${extractSanitizedErrorMessage(error)}`,
+      });
+      handleFirestoreError(error, OperationType.LIST, 'auditoria');
+    }
+  };
+
   const [
     associados,
     anuidades,
     parcelas,
     lancamentos,
+    creditos,
     planoContas,
     configExerciciosArr,
     cobrancas,
     vinculosPendentes,
     auditoria,
   ] = await Promise.all([
-    fetchCol<Associado>('associados', 500),
-    fetchCol<Anuidade>('anuidades', 1000),
-    fetchCol<Parcela>('parcelas', 1000),
-    fetchCol<Lancamento>('lancamentos', 1500),
-    fetchCol<PlanoConta>('planoContas', 200),
-    fetchCol<ConfigExercicio>('configExercicios', 50),
-    fetchCol<Cobranca>('cobrancas', 200),
-    fetchCol<VinculoPendente>('vinculosPendentes', 300),
-    fetchCol<Auditoria>('auditoria', 300),
+    fetchAllPaginated<Associado>('associados'),
+    fetchAllPaginated<Anuidade>('anuidades'),
+    fetchAllPaginated<Parcela>('parcelas'),
+    fetchAllPaginated<Lancamento>('lancamentos'),
+    fetchAllPaginated<CreditoAssociado>('creditos'),
+    fetchAllPaginated<PlanoConta>('planoContas'),
+    fetchAllPaginated<ConfigExercicio>('configExercicios'),
+    fetchAllPaginated<Cobranca>('cobrancas'),
+    fetchAllPaginated<VinculoPendente>('vinculosPendentes'),
+    fetchAuditoriaRecente(),
   ]);
 
   let configEntidade: ConfigEntidade | undefined;
@@ -435,12 +501,12 @@ export async function carregarEstadoFirestore(): Promise<Partial<AppDataState> |
 
   let usuarios: UsuarioSistema[] = [];
   try {
-    usuarios = await fetchCol<UsuarioSistema>('usuarios', 100);
+    usuarios = await fetchAllPaginated<UsuarioSistema>('usuarios');
   } catch {
     // Perfis não-admin não listam coleção usuarios (esperado pelas rules)
     recordFirestoreDebug({
       categoria: 'leitura',
-      operacao: 'getDocs',
+      operacao: 'getDocs(paginado)',
       caminho: 'usuarios',
       status: 'aviso',
       detalhe: 'Leitura de usuarios/ restrita ao perfil admin pelas regras de segurança.',
@@ -469,7 +535,7 @@ export async function carregarEstadoFirestore(): Promise<Partial<AppDataState> |
     caminho: 'firestore/all',
     status: 'sucesso',
     duracaoMs: totalDuracao,
-    detalhe: `Sincronização inicial concluída: ${associados.length} associados, ${anuidades.length} anuidades, ${lancamentos.length} lançamentos.`,
+    detalhe: `Leitura completa concluída: ${associados.length} associados, ${anuidades.length} anuidades, ${parcelas.length} parcelas, ${lancamentos.length} lançamentos, ${creditos.length} créditos, ${cobrancas.length} cobranças, ${vinculosPendentes.length} vínculos, ${auditoria.length} eventos de auditoria (cache).`,
   });
 
   const configExercicios: Record<number, ConfigExercicio> = {};
@@ -482,6 +548,7 @@ export async function carregarEstadoFirestore(): Promise<Partial<AppDataState> |
     anuidades,
     parcelas,
     lancamentos,
+    creditos,
     planoContas: planoContas.length > 0 ? planoContas : undefined,
     configExercicios: Object.keys(configExercicios).length > 0 ? configExercicios : undefined,
     configEntidade,
@@ -524,6 +591,99 @@ export async function salvarDocumentoFirestore(
   }
 }
 
+export interface TransacaoCondicionalDeps {
+  exists: () => Promise<boolean>;
+  write: (sanitizedData: unknown) => Promise<void> | void;
+  onAlreadyExists?: (path: string) => void;
+}
+
+/**
+ * Núcleo testável da criação condicional (usado por criarDocumentoSeNaoExistirFirestore):
+ * grava somente se o documento ainda não existir; se já existir, não grava e registra aviso.
+ */
+export async function executarCriacaoCondicional(
+  deps: TransacaoCondicionalDeps,
+  colName: string,
+  docId: string,
+  data: unknown
+): Promise<{ criado: boolean }> {
+  const path = `${colName}/${docId}`;
+  const jaExiste = await deps.exists();
+  if (jaExiste) {
+    if (deps.onAlreadyExists) deps.onAlreadyExists(path);
+    return { criado: false };
+  }
+  await deps.write(stripUndefined(data));
+  return { criado: true };
+}
+
+/**
+ * Cria o documento na nuvem via runTransaction apenas se ainda não existir.
+ * Impede que a geração automática sobrescreva anuidades já existentes ou pagas na nuvem.
+ */
+export async function criarDocumentoSeNaoExistirFirestore(
+  colName: string,
+  docId: string,
+  data: unknown
+): Promise<{ criado: boolean }> {
+  if (!db || !auth?.currentUser) return { criado: false };
+  const path = `${colName}/${docId}`;
+  const t0 = performance.now();
+  try {
+    const res = await runTransaction(db, async (tx) => {
+      const ref = doc(db!, colName, docId);
+      return executarCriacaoCondicional(
+        {
+          exists: async () => {
+            const snap = await tx.get(ref);
+            return snap.exists();
+          },
+          write: (sanitized) => {
+            tx.set(ref, sanitized as DocumentData);
+          },
+          onAlreadyExists: (p) => {
+            recordFirestoreDebug({
+              categoria: 'escrita',
+              operacao: 'runTransaction(create_if_absent)',
+              caminho: p,
+              status: 'aviso',
+              duracaoMs: Math.round(performance.now() - t0),
+              detalhe:
+                'Documento já existe no Firestore; criação automática ignorada para não sobrescrever dado existente.',
+            });
+          },
+        },
+        colName,
+        docId,
+        data
+      );
+    });
+
+    if (res.criado) {
+      recordFirestoreDebug({
+        categoria: 'escrita',
+        operacao: 'runTransaction(create_if_absent)',
+        caminho: path,
+        status: 'sucesso',
+        duracaoMs: Math.round(performance.now() - t0),
+        detalhe: 'Documento criado condicionalmente no Firestore (não existia).',
+      });
+    }
+    return res;
+  } catch (error) {
+    recordFirestoreDebug({
+      categoria: 'escrita',
+      operacao: 'runTransaction(create_if_absent)',
+      caminho: path,
+      status: 'erro',
+      duracaoMs: Math.round(performance.now() - t0),
+      codigoErro: extractFirebaseErrorCode(error),
+      detalhe: `Falha na criação condicional de ${path}: ${extractSanitizedErrorMessage(error)}`,
+    });
+    handleFirestoreError(error, OperationType.CREATE, path);
+  }
+}
+
 export async function excluirDocumentoFirestore(colName: string, docId: string): Promise<void> {
   if (!db || !auth?.currentUser) return;
   const path = `${colName}/${docId}`;
@@ -550,6 +710,156 @@ export async function excluirDocumentoFirestore(colName: string, docId: string):
     });
     handleFirestoreError(error, OperationType.DELETE, path);
   }
+}
+
+export interface ConsultaAuditoriaResultado {
+  itens: Auditoria[];
+  ultimoDoc: QueryDocumentSnapshot<DocumentData> | null;
+  temMais: boolean;
+}
+
+/**
+ * Consulta paginada da coleção imutável auditoria no Firestore (orderBy('quando', 'desc'), páginas de 100).
+ * Filtra período no servidor (mesmo campo `quando`, sem exigir índice composto) e demais filtros por página.
+ */
+export async function consultarAuditoriaFirestore(params: {
+  pageSize?: number;
+  cursor?: QueryDocumentSnapshot<DocumentData> | null;
+  filtros?: FiltrosAuditoria;
+}): Promise<ConsultaAuditoriaResultado> {
+  if (!db || !auth?.currentUser) {
+    return { itens: [], ultimoDoc: null, temMais: false };
+  }
+
+  const pageSize = params.pageSize ?? 100;
+  const filtros = params.filtros ?? {};
+  const acumulados: Auditoria[] = [];
+  let cursorAtual: QueryDocumentSnapshot<DocumentData> | null = params.cursor ?? null;
+  let temMais = false;
+  let iteracoes = 0;
+  const maxIteracoes = 10;
+
+  // Janela generosa em UTC (+/- 1 dia) para cobrir o fuso America/Campo_Grande sem perder bordas
+  const isoInicio = filtros.dataInicio
+    ? new Date(`${filtros.dataInicio}T00:00:00-04:00`).toISOString()
+    : undefined;
+  const isoFim = filtros.dataFim
+    ? new Date(`${filtros.dataFim}T23:59:59.999-04:00`).toISOString()
+    : undefined;
+
+  while (acumulados.length < pageSize && iteracoes < maxIteracoes) {
+    iteracoes++;
+    const constraints: QueryConstraint[] = [];
+    if (isoInicio) constraints.push(where('quando', '>=', isoInicio));
+    if (isoFim) constraints.push(where('quando', '<=', isoFim));
+    constraints.push(orderBy('quando', 'desc'));
+    if (cursorAtual) constraints.push(startAfter(cursorAtual));
+    constraints.push(limit(pageSize));
+
+    const snap = await getDocs(query(collection(db, 'auditoria'), ...constraints));
+    if (snap.empty) {
+      temMais = false;
+      break;
+    }
+
+    const bruto = snap.docs.map((d) => d.data() as Auditoria);
+    const filtrados = filtrarAuditoria(bruto, filtros);
+    acumulados.push(...filtrados);
+    cursorAtual = snap.docs[snap.docs.length - 1];
+    temMais = snap.size === pageSize;
+
+    if (!temMais) break;
+  }
+
+  return {
+    itens: acumulados,
+    ultimoDoc: cursorAtual,
+    temMais,
+  };
+}
+
+/**
+ * Consulta toda a trilha de auditoria no Firestore para uma matrícula específica (busca em docId, refs e resumo).
+ */
+export async function consultarAuditoriaPorMatriculaFirestore(
+  matricula: string
+): Promise<Auditoria[]> {
+  if (!db || !auth?.currentUser || !matricula.trim()) return [];
+  const encontrados: Auditoria[] = [];
+  let cursor: QueryDocumentSnapshot<DocumentData> | null = null;
+  const batchLimit = 500;
+  const maxPaginas = 12;
+
+  for (let p = 0; p < maxPaginas; p++) {
+    const constraints: QueryConstraint[] = [
+      orderBy('quando', 'desc'),
+      ...(cursor ? [startAfter(cursor)] : []),
+      limit(batchLimit),
+    ];
+    const snap = await getDocs(query(collection(db, 'auditoria'), ...constraints));
+    if (snap.empty) break;
+    const docs = snap.docs.map((d) => d.data() as Auditoria);
+    encontrados.push(...extrairEventosAssociado(docs, matricula));
+    if (snap.size < batchLimit) break;
+    cursor = snap.docs[snap.docs.length - 1];
+  }
+
+  return encontrados.sort((a, b) => b.quando.localeCompare(a.quando));
+}
+
+/**
+ * Grava um lote de operações em chunks de até 400 operações por writeBatch.
+ */
+export async function salvarLoteFirestore(
+  ops: { col: string; id: string; data: unknown }[],
+  onProgress?: (percent: number, label: string) => void
+): Promise<number> {
+  if (!db || !auth?.currentUser || ops.length === 0) return 0;
+
+  const chunkSize = 400;
+  const totalChunks = Math.max(1, Math.ceil(ops.length / chunkSize));
+  let totalWritten = 0;
+
+  for (let i = 0; i < ops.length; i += chunkSize) {
+    const chunkIndex = Math.floor(i / chunkSize) + 1;
+    const chunk = ops.slice(i, i + chunkSize);
+    const batch = writeBatch(db);
+    for (const op of chunk) {
+      batch.set(doc(db, op.col, op.id), stripUndefined(op.data));
+    }
+    const batchT0 = performance.now();
+    try {
+      await batch.commit();
+      totalWritten += chunk.length;
+      recordFirestoreDebug({
+        categoria: 'migracao',
+        operacao: 'batch.commit',
+        caminho: `lote ${chunkIndex}/${totalChunks}`,
+        status: 'sucesso',
+        duracaoMs: Math.round(performance.now() - batchT0),
+        detalhe: `${chunk.length} documento(s) gravado(s) (${totalWritten}/${ops.length}).`,
+      });
+      if (onProgress) {
+        onProgress(
+          Math.min(100, Math.round((totalWritten / ops.length) * 100)),
+          `Gravando lote (${totalWritten}/${ops.length})...`
+        );
+      }
+    } catch (error) {
+      recordFirestoreDebug({
+        categoria: 'migracao',
+        operacao: 'batch.commit',
+        caminho: `lote ${chunkIndex}/${totalChunks}`,
+        status: 'erro',
+        duracaoMs: Math.round(performance.now() - batchT0),
+        codigoErro: extractFirebaseErrorCode(error),
+        detalhe: `Falha no lote ${chunkIndex}/${totalChunks}: ${extractSanitizedErrorMessage(error)}`,
+      });
+      handleFirestoreError(error, OperationType.WRITE, 'batch_write');
+    }
+  }
+
+  return totalWritten;
 }
 
 /**
@@ -651,6 +961,9 @@ export async function migrarLocalParaFirestore(
   for (const l of state.lancamentos) {
     ops.push({ col: 'lancamentos', id: l.id, data: l });
   }
+  for (const cr of state.creditos || []) {
+    ops.push({ col: 'creditos', id: cr.id, data: cr });
+  }
   for (const v of state.vinculosPendentes) {
     ops.push({ col: 'vinculosPendentes', id: v.id, data: v });
   }
@@ -658,9 +971,8 @@ export async function migrarLocalParaFirestore(
     ops.push({ col: 'cobrancas', id: c.id, data: c });
   }
 
-  const chunkSize = 350;
+  const chunkSize = 400;
   const totalChunks = Math.max(1, Math.ceil(ops.length / chunkSize));
-  let totalWritten = 0;
 
   recordFirestoreDebug({
     categoria: 'migracao',
@@ -670,44 +982,5 @@ export async function migrarLocalParaFirestore(
     detalhe: `Iniciando envio em ${totalChunks} lote(s) de até ${chunkSize} documentos.`,
   });
 
-  for (let i = 0; i < ops.length; i += chunkSize) {
-    const chunkIndex = Math.floor(i / chunkSize) + 1;
-    const chunk = ops.slice(i, i + chunkSize);
-    const batch = writeBatch(db);
-    for (const op of chunk) {
-      batch.set(doc(db, op.col, op.id), stripUndefined(op.data));
-    }
-    const batchT0 = performance.now();
-    try {
-      await batch.commit();
-      totalWritten += chunk.length;
-      recordFirestoreDebug({
-        categoria: 'migracao',
-        operacao: 'batch.commit',
-        caminho: `lote ${chunkIndex}/${totalChunks}`,
-        status: 'sucesso',
-        duracaoMs: Math.round(performance.now() - batchT0),
-        detalhe: `${chunk.length} documento(s) gravado(s) (${totalWritten}/${ops.length}).`,
-      });
-      if (onProgress) {
-        onProgress(
-          Math.min(100, Math.round((totalWritten / ops.length) * 100)),
-          `Migrando registros (${totalWritten}/${ops.length})...`
-        );
-      }
-    } catch (error) {
-      recordFirestoreDebug({
-        categoria: 'migracao',
-        operacao: 'batch.commit',
-        caminho: `lote ${chunkIndex}/${totalChunks}`,
-        status: 'erro',
-        duracaoMs: Math.round(performance.now() - batchT0),
-        codigoErro: extractFirebaseErrorCode(error),
-        detalhe: `Falha no lote ${chunkIndex}/${totalChunks}: ${extractSanitizedErrorMessage(error)}`,
-      });
-      handleFirestoreError(error, OperationType.WRITE, 'batch_migration');
-    }
-  }
-
-  return totalWritten;
+  return salvarLoteFirestore(ops, onProgress);
 }

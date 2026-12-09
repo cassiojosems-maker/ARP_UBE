@@ -23,6 +23,9 @@ import {
 import { formatBRL, parseValorBR, sanitizeId } from '../../domain/formatters';
 import { criarConfigExercicioPadrao } from '../../data/defaults';
 import { FirestoreDebugConsole } from '../components/FirestoreDebugConsole';
+import { AuditoriaPanel } from '../components/AuditoriaPanel';
+import { ReciboModal } from '../components/ReciboModal';
+import { criarReciboModelo, UBE_LOGO_PATH } from '../../domain/reciboModel';
 
 export type ConfigAba =
   | 'entidade'
@@ -42,6 +45,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
     state,
     podeEscrever,
     isAdmin,
+    usuarioAtualLabel,
     salvarConfigEntidade,
     salvarConfigExercicio,
     salvarPlanoContas,
@@ -49,6 +53,7 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
   } = useAppStore();
 
   const [aba, setAba] = useState<ConfigAba>(abaInicial || 'entidade');
+  const [verModeloRecibo, setVerModeloRecibo] = useState(false);
 
   useEffect(() => {
     if (abaInicial) setAba(abaInicial);
@@ -57,6 +62,10 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
 
   // Form Entidade
   const [entidadeForm, setEntidadeForm] = useState<ConfigEntidade>(state.configEntidade);
+
+  useEffect(() => {
+    setEntidadeForm(state.configEntidade);
+  }, [state.configEntidade]);
 
   // Form Exercício
   const anosDisponiveis = Object.keys(state.configExercicios)
@@ -288,6 +297,31 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
             </div>
           </div>
 
+          <div className="bg-slate-50 border border-slate-200 rounded-md p-4">
+            <label className="flex items-start gap-2.5 text-sm text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                className="mt-1"
+                checked={entidadeForm.gerarAnuidadesAutomaticamente !== false}
+                onChange={(e) =>
+                  setEntidadeForm({
+                    ...entidadeForm,
+                    gerarAnuidadesAutomaticamente: e.target.checked,
+                  })
+                }
+              />
+              <span>
+                <span className="font-semibold text-[#0F2744] block">
+                  Gerar anuidades automaticamente
+                </span>
+                <span className="text-xs text-slate-600">
+                  Cria automaticamente as anuidades que faltam até o ano corrente e não altera as
+                  anuidades já existentes.
+                </span>
+              </span>
+            </label>
+          </div>
+
           <div className="bg-slate-50 border border-slate-200 rounded-md p-4 space-y-2">
             <div className="flex items-center gap-2 text-xs font-bold text-[#0F2744] uppercase">
               <Shield className="w-4 h-4" />
@@ -301,6 +335,36 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
               }
               className="w-full px-3 py-2 text-xs border border-slate-300 rounded-md bg-white leading-relaxed"
             />
+          </div>
+
+          {/* Identidade Visual & Modelo Oficial de Recibo */}
+          <div className="bg-slate-50 border border-slate-200 rounded-md p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-4">
+              <div className="bg-white border border-slate-200 rounded-md px-3 py-2 shrink-0">
+                <img
+                  src={UBE_LOGO_PATH}
+                  alt="Logo oficial UBE-MS"
+                  referrerPolicy="no-referrer"
+                  className="h-12 w-auto object-contain"
+                />
+              </div>
+              <div>
+                <p className="text-sm font-semibold text-[#0F2744]">
+                  Identidade Visual e Modelo Oficial de Recibo (UBE-MS)
+                </p>
+                <p className="text-xs text-slate-600 mt-0.5">
+                  A logo oficial da UBE-MS é aplicada automaticamente nos recibos emitidos em PDF (1 ou 2 vias em A4).
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setVerModeloRecibo(true)}
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-medium bg-white border border-slate-300 text-[#0F2744] rounded-md hover:bg-slate-100 whitespace-nowrap shrink-0"
+            >
+              <FileCheck2 className="w-4 h-4 text-[#2EAE65]" />
+              Visualizar Modelo de Recibo
+            </button>
           </div>
 
           {podeEscrever && (
@@ -670,12 +734,17 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
             <label className="block text-sm font-bold text-[#0F2744] mb-2">
               Provedor de Envio de Cobranças
             </label>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {(
                 [
                   {
+                    id: 'apps_script',
+                    title: 'Apps Script (Gmail UBE — contato.ube.ms@gmail.com)',
+                    desc: 'Cota de conta gratuita: 100 destinatários/dia. O envio é feito pela planilha Cobrança UBE.',
+                  },
+                  {
                     id: 'emailjs',
-                    title: 'EmailJS (Padrão)',
+                    title: 'EmailJS',
                     desc: 'Envia direto do navegador. Plano gratuito até 200 e-mails/mês.',
                   },
                   {
@@ -708,6 +777,22 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
               ))}
             </div>
           </div>
+
+          {entidadeForm.provedorEmail === 'apps_script' && (
+            <div className="p-4 bg-slate-50 border border-slate-200 rounded-md text-xs text-slate-700 space-y-1.5">
+              <strong className="text-[#0F2744]">
+                Fluxo de envio pelo Google Apps Script (contato.ube.ms@gmail.com):
+              </strong>
+              <p>
+                Neste modo o AssoFinanças não dispara e-mails diretamente. Na tela{' '}
+                <strong>Cobrança por E-mail</strong>, clique em{' '}
+                <strong>"Exportar fila para Apps Script"</strong> para gerar o arquivo CSV, processe
+                o envio na planilha <strong>Cobrança UBE</strong> (limite gratuito de 100
+                destinatários/dia) e depois importe o arquivo{' '}
+                <code>retorno_cobranca_*.csv</code> para alimentar o histórico e a trava de reenvio.
+              </p>
+            </div>
+          )}
 
           {entidadeForm.provedorEmail === 'emailjs' && (
             <div className="p-4 bg-slate-50 border border-slate-200 rounded-md space-y-3">
@@ -807,48 +892,24 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({ abaInicial
       )}
 
       {/* ABA 6: AUDITORIA */}
-      {aba === 'auditoria' && (
-        <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
-          <div className="px-4 py-3 bg-slate-50 border-b border-slate-200 flex items-center justify-between">
-            <h2 className="text-sm font-bold text-[#0F2744]">
-              Trilha de Auditoria Imutável (LGPD art. 37)
-            </h2>
-            <span className="text-xs text-slate-500">
-              {state.auditoria.length} registro(s) recente(s)
-            </span>
-          </div>
-          <div className="overflow-x-auto max-h-[500px]">
-            <table className="w-full text-xs text-left">
-              <thead className="bg-slate-50 border-b border-slate-200 text-slate-600 uppercase sticky top-0">
-                <tr>
-                  <th className="px-4 py-2.5">Data / Hora</th>
-                  <th className="px-4 py-2.5">Usuário</th>
-                  <th className="px-4 py-2.5">Ação</th>
-                  <th className="px-4 py-2.5">Coleção / Doc</th>
-                  <th className="px-4 py-2.5">Resumo</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {state.auditoria.map((a) => (
-                  <tr key={a.id} className="hover:bg-slate-50">
-                    <td className="px-4 py-2 font-mono-num whitespace-nowrap">
-                      {new Date(a.quando).toLocaleString('pt-BR')}
-                    </td>
-                    <td className="px-4 py-2 text-slate-700">{a.quem}</td>
-                    <td className="px-4 py-2 font-semibold text-[#0F2744]">{a.acao}</td>
-                    <td className="px-4 py-2 font-mono-num text-slate-600">
-                      {a.colecao}/{a.docId}
-                    </td>
-                    <td className="px-4 py-2 text-slate-700">{a.resumo || '—'}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
+      {aba === 'auditoria' && <AuditoriaPanel />}
       {/* ABA 7: DEPURAÇÃO FIRESTORE */}
       {aba === 'depuracao' && <FirestoreDebugConsole />}
+
+      <ReciboModal
+        open={verModeloRecibo}
+        dadosIniciais={
+          verModeloRecibo
+            ? criarReciboModelo({
+                entidade: entidadeForm,
+                usuarioEmissor: usuarioAtualLabel,
+                associadoExemplo: state.associados.find((a) => !a.anonimizado),
+              })
+            : null
+        }
+        permitirEdicao
+        onClose={() => setVerModeloRecibo(false)}
+      />
     </div>
   );
 };

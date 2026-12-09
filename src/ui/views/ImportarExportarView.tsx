@@ -26,6 +26,7 @@ import { gerarRelacaoInadimplentesPDF } from '../../data/pdfGenerators';
 import { ATTACHED_CSV_PATHS } from '../../data/seedLoader';
 import { ConfirmDialog } from '../components/ConfirmDialog';
 import { ImportadorCaixaHistoricoPanel } from '../components/ImportadorCaixaHistoricoPanel';
+import { ImportarBaixasSugeridasPanel } from '../components/ImportarBaixasSugeridasPanel';
 
 type TipoImportacao =
   | 'associados'
@@ -34,7 +35,13 @@ type TipoImportacao =
   | 'parcelamentos'
   | 'caixa_historico';
 
-export const ImportarExportarView: React.FC = () => {
+interface ImportarExportarViewProps {
+  onAbrirConciliacaoD3?: () => void;
+}
+
+export const ImportarExportarView: React.FC<ImportarExportarViewProps> = ({
+  onAbrirConciliacaoD3,
+}) => {
   const {
     state,
     exercicioAtivo,
@@ -48,7 +55,9 @@ export const ImportarExportarView: React.FC = () => {
     recarregarSeedUBEMS,
   } = useAppStore();
 
-  const [aba, setAba] = useState<'importar' | 'vinculos' | 'exportar'>('importar');
+  const [aba, setAba] = useState<'importar' | 'baixas_sugeridas' | 'vinculos' | 'exportar'>(
+    'importar'
+  );
   const [tipoImport, setTipoImport] = useState<TipoImportacao>('associados');
   const [anoAnuidadeImport, setAnoAnuidadeImport] = useState<number>(2025);
   const [csvNome, setCsvNome] = useState('');
@@ -369,6 +378,18 @@ export const ImportarExportarView: React.FC = () => {
         </button>
         <button
           type="button"
+          onClick={() => setAba('baixas_sugeridas')}
+          className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 whitespace-nowrap shrink-0 ${
+            aba === 'baixas_sugeridas'
+              ? 'border-[#0F2744] text-[#0F2744]'
+              : 'border-transparent text-slate-600 hover:text-slate-900'
+          }`}
+        >
+          <FileSpreadsheet className="w-4 h-4" />
+          Baixas sugeridas &amp; Candidatos
+        </button>
+        <button
+          type="button"
           onClick={() => setAba('vinculos')}
           className={`inline-flex items-center gap-2 px-4 py-2.5 text-sm font-medium border-b-2 whitespace-nowrap shrink-0 ${
             aba === 'vinculos'
@@ -392,6 +413,13 @@ export const ImportarExportarView: React.FC = () => {
           Exportar &amp; Backup
         </button>
       </div>
+
+      {aba === 'baixas_sugeridas' && (
+        <ImportarBaixasSugeridasPanel
+          onAbrirConciliacaoD3={onAbrirConciliacaoD3}
+          onMensagem={(msg) => setMensagem(msg)}
+        />
+      )}
 
       {/* ABA 1: IMPORTAR CSVs */}
       {aba === 'importar' && (

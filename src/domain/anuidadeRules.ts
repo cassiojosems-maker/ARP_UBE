@@ -10,6 +10,10 @@ import {
 } from './types';
 import { addMonthsISO, formatBRL, formatDateBR } from './formatters';
 
+export const MOTIVO_ISENCAO_1O_ANO = 'Isenção 1º ano';
+export const MOTIVO_ISENCAO_1O_ANO_RENUNCIADA =
+  'Isenção 1º ano não utilizada (optou por pagar)';
+
 export interface CalculoAnuidadeResultado {
   elegivel: boolean;
   motivoInelegibilidade?: string;
@@ -140,8 +144,13 @@ export function calcularAnuidadeParaAssociado(
   if (regraEfetiva === 'NOVO_2024') {
     const anosDesdeFiliacao = config.ano - anoFiliacao;
     if (anosDesdeFiliacao === 0) {
-      percentualDesconto = 100;
-      motivoDesconto = 'Isenção 1º ano';
+      if (associado.renunciaIsencao1oAno) {
+        percentualDesconto = 0;
+        motivoDesconto = MOTIVO_ISENCAO_1O_ANO_RENUNCIADA;
+      } else {
+        percentualDesconto = 100;
+        motivoDesconto = MOTIVO_ISENCAO_1O_ANO;
+      }
     } else if (anosDesdeFiliacao === 1) {
       percentualDesconto = Math.min(100, Math.max(0, config.percentualDesconto2oAno));
       motivoDesconto = `${percentualDesconto}% 2º ano`;
@@ -247,6 +256,38 @@ export function gerarPreviaLoteAnuidades(
     totalIntegrais: novasAnuidades.filter((a) => a.percentualDesconto === 0 && a.valorDevido > 0)
       .length,
   };
+}
+
+export interface ExercicioAnuidadePendente {
+  ano: number;
+  quantidade: number;
+}
+
+/**
+ * Percorre do exercício inicial até o ano de hojeISO e devolve os exercícios
+ * que ainda possuem anuidades elegíveis pendentes de geração.
+ */
+export function exerciciosComAnuidadesPendentes(
+  associados: Associado[],
+  anuidadesExistentes: Anuidade[],
+  obterConfig: (ano: number) => ConfigExercicio,
+  hojeISO: string,
+  exercicioInicial = 2024
+): ExercicioAnuidadePendente[] {
+  const anoAtual = Number(hojeISO.slice(0, 4));
+  if (!Number.isFinite(anoAtual) || anoAtual < exercicioInicial) {
+    return [];
+  }
+
+  const pendentes: ExercicioAnuidadePendente[] = [];
+  for (let ano = exercicioInicial; ano <= anoAtual; ano++) {
+    const cfg = obterConfig(ano);
+    const previa = gerarPreviaLoteAnuidades(associados, anuidadesExistentes, cfg, hojeISO);
+    if (previa.novasAnuidades.length > 0) {
+      pendentes.push({ ano, quantidade: previa.novasAnuidades.length });
+    }
+  }
+  return pendentes;
 }
 
 /**

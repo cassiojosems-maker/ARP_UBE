@@ -20,6 +20,8 @@ import {
   isAssociadoInadimplente,
 } from '../../domain/anuidadeRules';
 import { calcularEvolucaoMensalAnuidades } from '../../domain/painelAnalytics';
+import { resumirCreditosPendentes } from '../../domain/creditoRules';
+import { listarPendenciasCadastro } from '../../domain/pendenciasCadastro';
 import { Associado } from '../../domain/types';
 import { EvolucaoAnuidadesCharts } from '../components/EvolucaoAnuidadesCharts';
 import { ProporcaoAdimplenciaChart } from '../components/ProporcaoAdimplenciaChart';
@@ -28,6 +30,7 @@ interface PainelViewProps {
   onAbrirFicha: (assoc: Associado) => void;
   onAbrirPagamento: (matricula: string) => void;
   onCobrarPorEmail: (matricula?: string) => void;
+  onIrParaPendencias?: () => void;
 }
 
 const MESES_CURTOS = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
@@ -44,9 +47,27 @@ export const PainelView: React.FC<PainelViewProps> = ({
   onAbrirFicha,
   onAbrirPagamento,
   onCobrarPorEmail,
+  onIrParaPendencias,
 }) => {
   const { state, exercicioAtivo, setExercicioAtivo, podeEscrever } = useAppStore();
   const hoje = hojeISO();
+
+  const resumoCreditos = useMemo(
+    () => resumirCreditosPendentes(state.creditos || []),
+    [state.creditos]
+  );
+
+  const resumoPendencias = useMemo(() => {
+    const lista = listarPendenciasCadastro(
+      state.associados,
+      state.anuidades,
+      state.creditos || []
+    );
+    return {
+      total: lista.length,
+      criticas: lista.filter((x) => x.avaliacao.gravidade === 'CRÍTICA').length,
+    };
+  }, [state.associados, state.anuidades, state.creditos]);
 
   const exerciciosDisponiveis = useMemo(() => {
     const anos = new Set<number>([2024, 2025, 2026]);
@@ -297,6 +318,43 @@ export const PainelView: React.FC<PainelViewProps> = ({
           <p className="text-xs text-slate-500 mt-1">
             Conta Corrente + Aplicação BB + Espécie (sem recursos de fomento)
           </p>
+        </div>
+      </div>
+
+      {/* Créditos pendentes e Pendências de cadastro */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="bg-white border border-slate-200 rounded-lg p-4 flex items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-medium text-slate-500">Créditos pendentes de revisão</p>
+            <p className="text-2xl font-bold font-mono-num text-[#0F2744] mt-1">
+              {formatBRL(resumoCreditos.totalCentavos)}
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              {resumoCreditos.quantidadeAssociados} associado(s) · não abatido automaticamente de
+              cobranças
+            </p>
+          </div>
+        </div>
+
+        <div className="bg-white border border-slate-200 rounded-lg p-4 flex items-center justify-between gap-4">
+          <div>
+            <p className="text-xs font-medium text-slate-500">Pendências de cadastro</p>
+            <p className="text-2xl font-bold font-mono-num text-[#B45309] mt-1">
+              {resumoPendencias.total}
+            </p>
+            <p className="text-xs text-slate-500 mt-1">
+              {resumoPendencias.criticas} crítica(s) impedindo cálculo ou cobrança regular
+            </p>
+          </div>
+          {onIrParaPendencias && (
+            <button
+              type="button"
+              onClick={onIrParaPendencias}
+              className="px-3 py-1.5 text-xs font-semibold text-[#0F2744] bg-slate-100 border border-slate-300 rounded-md hover:bg-slate-200 whitespace-nowrap shrink-0"
+            >
+              Abrir pendências →
+            </button>
+          )}
         </div>
       </div>
 

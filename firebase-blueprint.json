@@ -27,6 +27,7 @@
         "dataFiliacao": { "type": "string", "maxLength": 20 },
         "anoFiliacao": { "type": "number" },
         "regraAnuidade": { "type": "string", "enum": ["NOVO_2024", "ANTERIOR_2024", ""] },
+        "renunciaIsencao1oAno": { "type": "boolean" },
         "categoria": { "type": "string", "enum": ["Efetivo", "Honorário/Benemérito", "Isento por deliberação"] },
         "ataIsencao": { "type": "string", "maxLength": 200 },
         "status": { "type": "string", "enum": ["Ativo", "Licenciado", "Desligado", "A confirmar"] },
@@ -37,6 +38,9 @@
         "cpf": { "type": "string", "maxLength": 20 },
         "aliases": { "type": "array" },
         "pendenciasCadastro": { "type": "string", "maxLength": 300 },
+        "dadosIncompletos": { "type": "boolean" },
+        "filiacaoProvisoria": { "type": "boolean" },
+        "dataFiliacaoConfirmada": { "type": "boolean" },
         "observacoes": { "type": "string", "maxLength": 1000 },
         "oposicaoComunicacao": { "type": "boolean" },
         "anonimizado": { "type": "boolean" },
@@ -62,7 +66,8 @@
         "saldo": { "type": "number" },
         "dataVencimento": { "type": "string", "maxLength": 20 },
         "status": { "type": "string", "enum": ["Isento", "Quitada", "Parcial", "Em aberto", "Vencida"] },
-        "acordoId": { "type": "string", "maxLength": 64 }
+        "acordoId": { "type": "string", "maxLength": 64 },
+        "motivoUltimoEstorno": { "type": "string", "maxLength": 300 }
       },
       "required": ["id", "matricula", "nomeLiterario", "exercicio", "valorIntegral", "valorDevido", "valorPago", "saldo", "dataVencimento", "status"]
     },
@@ -71,7 +76,7 @@
       "description": "Parcela de pagamento ou acordo de anuidade (valores em centavos).",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "anuidadeId": { "type": "string", "maxLength": 64 },
         "acordoId": { "type": "string", "maxLength": 64 },
         "matricula": { "type": "string", "maxLength": 32 },
@@ -84,8 +89,9 @@
         "dataPagamento": { "type": "string", "maxLength": 20 },
         "formaPagamento": { "type": "string", "enum": ["PIX", "Dinheiro", "Transferência", "Boleto", ""] },
         "status": { "type": "string", "enum": ["Paga", "A vencer", "Vencida", "Cancelada"] },
-        "lancamentoCaixaId": { "type": "string", "maxLength": 80 },
+        "lancamentoCaixaId": { "type": "string", "maxLength": 128 },
         "reciboNumero": { "type": "string", "maxLength": 40 },
+        "historico": { "type": "string", "maxLength": 500 },
         "motivoEstorno": { "type": "string", "maxLength": 300 }
       },
       "required": ["id", "anuidadeId", "matricula", "exercicio", "numero", "totalParcelas", "vencimento", "valor", "valorPago", "status"]
@@ -95,7 +101,7 @@
       "description": "Lançamento no caixa geral da UBE-MS (valores positivos em centavos).",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "data": { "type": "string", "maxLength": 20 },
         "tipo": { "type": "string", "enum": ["Entrada", "Saída", "Transferência"] },
         "conta": { "type": "string", "maxLength": 120 },
@@ -107,13 +113,39 @@
         "cpfCnpjContraparte": { "type": "string", "maxLength": 30 },
         "nomeContraparte": { "type": "string", "maxLength": 200 },
         "valor": { "type": "number" },
-        "parcelaId": { "type": "string", "maxLength": 80 },
+        "parcelaId": { "type": "string", "maxLength": 128 },
         "comprovanteUrl": { "type": "string", "maxLength": 500 },
         "conciliado": { "type": "boolean" },
-        "origem": { "type": "string", "enum": ["Manual", "Import extrato", "Baixa de parcela", "Estorno"] },
-        "estornoDeId": { "type": "string", "maxLength": 80 }
+        "origem": { "type": "string", "enum": ["Manual", "Import extrato", "Import caixa histórico", "Baixa de parcela", "Estorno"] },
+        "estornoDeId": { "type": "string", "maxLength": 80 },
+        "classificacaoOriginal": { "type": "string", "maxLength": 80 },
+        "rubricaId": { "type": "string", "maxLength": 64 },
+        "numeroDocumentoFiscal": { "type": "string", "maxLength": 60 },
+        "fornecedorCnpjCpf": { "type": "string", "maxLength": 20 }
       },
       "required": ["id", "data", "tipo", "conta", "categoria", "centroCusto", "historico", "valor", "conciliado", "origem"]
+    },
+    "CreditoAssociado": {
+      "title": "CreditoAssociado",
+      "description": "Crédito de associado gerado por sobra de pagamento, pagamento no 1º ano ou pagamento sem anuidade gerada (valores em centavos).",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "matricula": { "type": "string", "maxLength": 32, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "data": { "type": "string", "maxLength": 20 },
+        "valor": { "type": "number" },
+        "origem": { "type": "string", "enum": ["excedente_pagamento", "pagamento_1o_ano", "sem_anuidade_gerada"] },
+        "lancamentoId": { "type": "string", "maxLength": 128 },
+        "documento": { "type": "string", "maxLength": 120 },
+        "exercicioReferencia": { "type": "number" },
+        "status": { "type": "string", "enum": ["pendente", "aplicado", "reclassificado", "devolvido"] },
+        "decisao": { "type": "string", "maxLength": 300 },
+        "anuidadeAplicadaId": { "type": "string", "maxLength": 64 },
+        "decididoPor": { "type": "string", "maxLength": 200 },
+        "decididoEm": { "type": "string", "maxLength": 40 },
+        "criadoEm": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "matricula", "data", "valor", "origem", "status", "criadoEm"]
     },
     "PlanoConta": {
       "title": "PlanoConta",
@@ -159,7 +191,10 @@
         "telefoneTesouraria": { "type": "string", "maxLength": 60 },
         "chavePixPadrao": { "type": "string", "maxLength": 200 },
         "baseLegalLgpd": { "type": "string", "maxLength": 2000 },
-        "provedorEmail": { "type": "string", "enum": ["emailjs", "firebase_trigger", "manual"] }
+        "provedorEmail": { "type": "string", "enum": ["emailjs", "firebase_trigger", "manual", "apps_script"] },
+        "gerarAnuidadesAutomaticamente": { "type": "boolean" },
+        "detalhamentoCaixaPorAno": { "type": "object" },
+        "rodapeLegalMroscPadrao": { "type": "string", "maxLength": 1000 }
       },
       "required": ["nome", "sigla", "emailTesouraria"]
     },
@@ -173,7 +208,8 @@
         "usuario": { "type": "string", "maxLength": 200 },
         "exerciciosCobrados": { "type": "array" },
         "destinatarios": { "type": "array" },
-        "provedorUsado": { "type": "string", "enum": ["emailjs", "firebase_trigger", "manual"] }
+        "provedorUsado": { "type": "string", "enum": ["emailjs", "firebase_trigger", "manual", "apps_script"] },
+        "chavesImportadas": { "type": "array" }
       },
       "required": ["id", "data", "usuario", "exerciciosCobrados", "destinatarios", "provedorUsado"]
     },
@@ -182,7 +218,7 @@
       "description": "Nome encontrado em planilha ou extrato aguardando confirmação de vínculo com matrícula.",
       "type": "object",
       "properties": {
-        "id": { "type": "string", "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "id": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "nomeOrigem": { "type": "string", "maxLength": 200 },
         "origem": { "type": "string", "maxLength": 120 },
         "exercicios": { "type": "string", "maxLength": 100 },
@@ -206,7 +242,8 @@
         "acao": { "type": "string", "maxLength": 100 },
         "colecao": { "type": "string", "maxLength": 60 },
         "docId": { "type": "string", "maxLength": 128 },
-        "resumo": { "type": "string", "maxLength": 500 }
+        "resumo": { "type": "string", "maxLength": 500 },
+        "refs": { "type": "string", "maxLength": 500 }
       },
       "required": ["id", "quem", "quando", "acao", "colecao", "docId"]
     },
@@ -238,6 +275,10 @@
     "/parcelas/{parcelaId}": {
       "schema": { "$ref": "#/entities/Parcela" },
       "description": "Parcelas e acordos de pagamento das anuidades"
+    },
+    "/creditos/{creditoId}": {
+      "schema": { "$ref": "#/entities/CreditoAssociado" },
+      "description": "Créditos de associados aguardando decisão da tesouraria (nunca excluídos)"
     },
     "/lancamentos/{lancamentoId}": {
       "schema": { "$ref": "#/entities/Lancamento" },

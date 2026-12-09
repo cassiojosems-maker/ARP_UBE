@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowDownLeft,
   ArrowLeftRight,
@@ -9,6 +9,7 @@ import {
   FileSpreadsheet,
   FileText,
   Landmark,
+  Link2,
   Plus,
   Search,
   Trash2,
@@ -34,6 +35,8 @@ import {
 import { gerarDemonstrativoMensalPDF } from '../../data/pdfGenerators';
 import { ATTACHED_CSV_PATHS } from '../../data/seedLoader';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ConciliacaoAnuidadesPanel } from '../components/ConciliacaoAnuidadesPanel';
+import { ProjetosFomentoPanel } from '../components/ProjetosFomentoPanel';
 
 const MESES_LABEL = [
   'Jan',
@@ -50,19 +53,33 @@ const MESES_LABEL = [
   'Dez',
 ];
 
-export const CaixaView: React.FC = () => {
+export interface CaixaViewProps {
+  abaInicial?: 'livro' | 'dre' | 'extrato' | 'anuidades' | 'projetos';
+}
+
+export const CaixaView: React.FC<CaixaViewProps> = ({ abaInicial }) => {
   const {
     state,
     exercicioAtivo,
     setExercicioAtivo,
     podeEscrever,
     adicionarLancamento,
+    atualizarCategoriaLancamento,
     excluirLancamento,
     importarExtratoConciliado,
     salvarConfigEntidade,
   } = useAppStore();
 
-  const [aba, setAba] = useState<'livro' | 'dre' | 'extrato' | 'projetos'>('livro');
+  const [aba, setAba] = useState<'livro' | 'dre' | 'extrato' | 'anuidades' | 'projetos'>(
+    abaInicial || 'livro'
+  );
+
+  useEffect(() => {
+    if (abaInicial) {
+      setAba(abaInicial);
+    }
+  }, [abaInicial]);
+
   const [mensagem, setMensagem] = useState('');
 
   // Filtros do Livro Caixa
@@ -71,6 +88,7 @@ export const CaixaView: React.FC = () => {
   const [filtroTipo, setFiltroTipo] = useState<string>('todos');
   const [filtroConta, setFiltroConta] = useState<string>('todas');
   const [filtroCentroCusto, setFiltroCentroCusto] = useState<string>('todos');
+  const [filtroCategoria, setFiltroCategoria] = useState<'todas' | 'A classificar'>('todas');
 
   // Modal Novo Lançamento Manual
   const [modalNovo, setModalNovo] = useState(false);
@@ -84,6 +102,10 @@ export const CaixaView: React.FC = () => {
   const [novoDocumento, setNovoDocumento] = useState('');
   const [novoValorStr, setNovoValorStr] = useState('');
   const [novoComprovante, setNovoComprovante] = useState('');
+  const [novoRubricaId, setNovoRubricaId] = useState('');
+  const [novoNumeroDocFiscal, setNovoNumeroDocFiscal] = useState('');
+  const [novoFavorecido, setNovoFavorecido] = useState('');
+  const [novoFornecedorCnpjCpf, setNovoFornecedorCnpjCpf] = useState('');
 
   // Confirmação de exclusão
   const [excluirId, setExcluirId] = useState<string | null>(null);
@@ -140,6 +162,14 @@ export const CaixaView: React.FC = () => {
     return state.planoContas.filter((p) => p.ativo && p.grupo === grupo).map((p) => p.nome);
   }, [novoTipo, state.planoContas]);
 
+  const aClassificarCount = useMemo(
+    () =>
+      state.lancamentos.filter(
+        (l) => Number(l.data.slice(0, 4)) === exercicioAtivo && l.categoria === 'A classificar'
+      ).length,
+    [state.lancamentos, exercicioAtivo]
+  );
+
   const lancamentosFiltrados = useMemo(() => {
     const q = normalizeName(busca);
     return state.lancamentos
@@ -149,9 +179,10 @@ export const CaixaView: React.FC = () => {
         if (filtroTipo !== 'todos' && l.tipo !== filtroTipo) return false;
         if (filtroConta !== 'todas' && l.conta !== filtroConta) return false;
         if (filtroCentroCusto !== 'todos' && l.centroCusto !== filtroCentroCusto) return false;
+        if (filtroCategoria === 'A classificar' && l.categoria !== 'A classificar') return false;
         if (q) {
           const hay = normalizeName(
-            `${l.historico} ${l.categoria} ${l.documento} ${l.nomeContraparte || ''} ${l.conta}`
+            `${l.historico} ${l.categoria} ${l.classificacaoOriginal || ''} ${l.documento} ${l.nomeContraparte || ''} ${l.conta}`
           );
           if (!hay.includes(q)) return false;
         }
@@ -165,6 +196,7 @@ export const CaixaView: React.FC = () => {
     filtroTipo,
     filtroConta,
     filtroCentroCusto,
+    filtroCategoria,
     busca,
   ]);
 
@@ -210,36 +242,11 @@ export const CaixaView: React.FC = () => {
     });
   }, [exercicioAtivo, dreCentroCusto, state.lancamentos, state.planoContas, state.configEntidade]);
 
-  // Saldos segregados por projeto / centro de custo (Lei 13.019/2014 art. 51)
-  const resumoProjetos = useMemo(() => {
-    const anoKey = String(exercicioAtivo);
-    return state.configEntidade.centrosCusto.map((cc) => {
-      const lancs = state.lancamentos.filter(
-        (l) => l.centroCusto === cc.nome && Number(l.data.slice(0, 4)) === exercicioAtivo
-      );
-      const entradas = lancs
-        .filter((l) => l.tipo === 'Entrada')
-        .reduce((acc, l) => acc + l.valor, 0);
-      const saidas = lancs.filter((l) => l.tipo === 'Saída').reduce((acc, l) => acc + l.valor, 0);
-      const contaSeg = state.configEntidade.contasBancarias.find(
-        (c) => c.nome === cc.contaSegregada || c.centroCustoVinculado === cc.nome
-      );
-      const saldoInicial =
-        cc.tipo === 'Institucional'
-          ? state.configEntidade.saldosAbertura[anoKey] ?? 0
-          : contaSeg?.saldoAberturaPorAno[anoKey] ?? 0;
-      return {
-        centro: cc,
-        contaVinculada: contaSeg?.nome || 'Contas Institucionais (CC BB / Aplicação / Espécie)',
-        saldoInicial,
-        entradas,
-        saidas,
-        saldoAtual: saldoInicial + entradas - saidas,
-        quantidade: lancs.length,
-        lancamentos: lancs.sort((a, b) => b.data.localeCompare(a.data)),
-      };
-    });
-  }, [state.configEntidade, state.lancamentos, exercicioAtivo]);
+  const centroNovoSelecionado = useMemo(
+    () => state.configEntidade.centrosCusto.find((c) => c.nome === novoCentroCusto) || null,
+    [state.configEntidade.centrosCusto, novoCentroCusto]
+  );
+  const isNovoTermoFomento = centroNovoSelecionado?.tipo === 'Termo de Fomento';
 
   const handleSalvarLancamento = (e: React.FormEvent) => {
     e.preventDefault();
@@ -252,6 +259,8 @@ export const CaixaView: React.FC = () => {
       setMensagem('Informe o histórico do lançamento.');
       return;
     }
+    const docFiscalLimpo = novoNumeroDocFiscal.trim();
+    const docGeralLimpo = novoDocumento.trim() || docFiscalLimpo;
     adicionarLancamento({
       data: novoData,
       tipo: novoTipo,
@@ -260,9 +269,17 @@ export const CaixaView: React.FC = () => {
       categoria: novoTipo === 'Transferência' ? 'Transferência entre contas' : novoCategoria,
       centroCusto: novoCentroCusto,
       historico: novoHistorico.trim(),
-      documento: novoDocumento.trim(),
+      documento: docGeralLimpo,
       valor: centavos,
       comprovanteUrl: novoComprovante.trim() || undefined,
+      nomeContraparte: isNovoTermoFomento && novoFavorecido.trim() ? novoFavorecido.trim() : undefined,
+      rubricaId:
+        isNovoTermoFomento && novoTipo === 'Saída' && novoRubricaId ? novoRubricaId : undefined,
+      numeroDocumentoFiscal: isNovoTermoFomento && docFiscalLimpo ? docFiscalLimpo : undefined,
+      fornecedorCnpjCpf:
+        isNovoTermoFomento && novoFornecedorCnpjCpf.trim()
+          ? novoFornecedorCnpjCpf.trim()
+          : undefined,
       conciliado: true,
       origem: 'Manual',
     });
@@ -271,6 +288,10 @@ export const CaixaView: React.FC = () => {
     setNovoDocumento('');
     setNovoValorStr('');
     setNovoComprovante('');
+    setNovoRubricaId('');
+    setNovoNumeroDocFiscal('');
+    setNovoFavorecido('');
+    setNovoFornecedorCnpjCpf('');
     setMensagem('Lançamento registrado no livro caixa com sucesso.');
   };
 
@@ -431,7 +452,9 @@ export const CaixaView: React.FC = () => {
     const res = importarExtratoConciliado(itensConciliacao, extratoConta, extratoCentroCusto);
     setConfirmarImportacao(false);
     setMensagem(
-      `Conciliação concluída: ${res.importados} lançamento(s) importado(s) no caixa e ${res.anuidadesBaixadas} baixa(s) automática(s) de anuidade.`
+      `Conciliação concluída: ${res.importados} lançamento(s) importado(s) no caixa, ${res.anuidadesBaixadas} baixa(s) automática(s) de anuidade${
+        res.creditosCriados > 0 ? ` e ${res.creditosCriados} crédito(s) pendente(s) registrado(s)` : ''
+      }.`
     );
     if (extratoRaw) {
       // Atualiza marcação de duplicados após importar
@@ -500,6 +523,7 @@ export const CaixaView: React.FC = () => {
             { id: 'livro', label: 'Livro Caixa', icon: Landmark },
             { id: 'dre', label: 'Demonstrativo Mensal (DRE)', icon: FileSpreadsheet },
             { id: 'extrato', label: 'Conciliar Extrato BB', icon: Upload },
+            { id: 'anuidades', label: 'Anuidades × Ficha Financeira', icon: Link2 },
             { id: 'projetos', label: 'Projetos / Termos de Fomento', icon: Building2 },
           ] as const
         ).map((tab) => {
@@ -636,6 +660,22 @@ export const CaixaView: React.FC = () => {
 
             <button
               type="button"
+              onClick={() =>
+                setFiltroCategoria((prev) => (prev === 'A classificar' ? 'todas' : 'A classificar'))
+              }
+              className={`inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium rounded-md border whitespace-nowrap shrink-0 transition-colors ${
+                filtroCategoria === 'A classificar'
+                  ? 'bg-amber-600 text-white border-amber-600'
+                  : aClassificarCount > 0
+                  ? 'bg-amber-50 text-amber-900 border-amber-300 hover:bg-amber-100'
+                  : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+              }`}
+            >
+              A classificar ({aClassificarCount})
+            </button>
+
+            <button
+              type="button"
               onClick={handleExportarLivroCSV}
               className="inline-flex items-center gap-1.5 px-3 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
             >
@@ -650,13 +690,13 @@ export const CaixaView: React.FC = () => {
               <table className="w-full text-sm text-left">
                 <thead className="bg-slate-50 border-b border-slate-200 text-xs uppercase text-slate-600">
                   <tr>
-                    <th className="px-4 py-3 font-semibold">Data</th>
-                    <th className="px-4 py-3 font-semibold">Tipo</th>
-                    <th className="px-4 py-3 font-semibold">Categoria / Centro</th>
-                    <th className="px-4 py-3 font-semibold">Histórico</th>
-                    <th className="px-4 py-3 font-semibold">Conta</th>
-                    <th className="px-4 py-3 font-semibold text-right">Valor</th>
-                    <th className="px-4 py-3 font-semibold text-right">Ações</th>
+                    <th className="px-3 py-3 font-semibold">Data</th>
+                    <th className="px-3 py-3 font-semibold">Tipo</th>
+                    <th className="px-3 py-3 font-semibold">Categoria / Centro</th>
+                    <th className="px-3 py-3 font-semibold">Histórico</th>
+                    <th className="px-3 py-3 font-semibold">Conta</th>
+                    <th className="px-3 py-3 font-semibold text-right">Valor</th>
+                    <th className="px-3 py-3 font-semibold text-right">Ações</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -669,10 +709,10 @@ export const CaixaView: React.FC = () => {
                   ) : (
                     lancamentosFiltrados.map((l) => (
                       <tr key={l.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3 font-mono-num text-slate-700 whitespace-nowrap">
+                        <td className="px-3 py-3 font-mono-num text-slate-700 whitespace-nowrap">
                           {formatDateBR(l.data)}
                         </td>
-                        <td className="px-4 py-3 whitespace-nowrap">
+                        <td className="px-3 py-3 whitespace-nowrap">
                           <span
                             className={`inline-flex items-center gap-1 font-medium ${
                               l.tipo === 'Entrada'
@@ -689,26 +729,57 @@ export const CaixaView: React.FC = () => {
                           </span>
                         </td>
                         <td className="px-4 py-3">
-                          <div className="font-medium text-slate-900">{l.categoria}</div>
-                          <div className="text-xs text-slate-500">{l.centroCusto}</div>
+                          {l.categoria === 'A classificar' && podeEscrever ? (
+                            <select
+                              aria-label={`Classificar lançamento ${l.id}`}
+                              value={l.categoria}
+                              onChange={(e) => {
+                                const nova = e.target.value;
+                                if (!nova || nova === l.categoria) return;
+                                atualizarCategoriaLancamento(l.id, nova);
+                                setMensagem(
+                                  nova === 'Anuidade'
+                                    ? `Lançamento classificado como "Anuidade" e encaminhado para a fila Anuidades × Ficha Financeira.`
+                                    : `Categoria atualizada para "${nova}".`
+                                );
+                              }}
+                              className="px-2 py-1 text-xs font-medium text-amber-900 bg-amber-50 border border-amber-300 rounded"
+                            >
+                              <option value="A classificar">A classificar</option>
+                              <option value="Anuidade">Anuidade</option>
+                              <option value="Venda de livros e Piúna">Venda de livros e Piúna</option>
+                              <option value="Camisetas e Bags">Camisetas e Bags</option>
+                              <option value="Feiras e Festivais">Feiras e Festivais</option>
+                              <option value="Contribuições e Doações">Contribuições e Doações</option>
+                              <option value="Outra">Outra</option>
+                            </select>
+                          ) : (
+                            <div className="font-medium text-slate-900">{l.categoria}</div>
+                          )}
+                          <div className="text-xs text-slate-500">
+                            {l.centroCusto}
+                            {l.classificacaoOriginal ? ` · Planilha: ${l.classificacaoOriginal}` : ''}
+                          </div>
                         </td>
-                        <td className="px-4 py-3 max-w-md">
+                        <td className="px-3 py-3 max-w-[260px]">
                           <div className="text-slate-800 truncate" title={l.historico}>
                             {l.historico}
                           </div>
-                          <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5">
+                          <div className="text-xs text-slate-500 flex items-center gap-2 mt-0.5 truncate">
                             <span>Origem: {l.origem}</span>
                             {l.documento && <span>Doc: {l.documento}</span>}
                           </div>
                         </td>
-                        <td className="px-4 py-3 text-slate-700">
-                          <div>{l.conta}</div>
+                        <td className="px-3 py-3 text-slate-700 max-w-[140px]">
+                          <div className="truncate" title={l.conta}>
+                            {l.conta}
+                          </div>
                           {l.contaDestino && (
-                            <div className="text-xs text-slate-500">→ {l.contaDestino}</div>
+                            <div className="text-xs text-slate-500 truncate">→ {l.contaDestino}</div>
                           )}
                         </td>
                         <td
-                          className={`px-4 py-3 text-right font-mono-num font-semibold whitespace-nowrap ${
+                          className={`px-3 py-3 text-right font-mono-num font-semibold whitespace-nowrap ${
                             l.tipo === 'Entrada'
                               ? 'text-[#047857]'
                               : l.tipo === 'Saída'
@@ -719,7 +790,7 @@ export const CaixaView: React.FC = () => {
                           {l.tipo === 'Saída' ? '- ' : ''}
                           {formatBRL(l.valor)}
                         </td>
-                        <td className="px-4 py-3 text-right whitespace-nowrap">
+                        <td className="px-3 py-3 text-right whitespace-nowrap">
                           {podeEscrever && l.origem !== 'Estorno' && (
                             <button
                               type="button"
@@ -1361,7 +1432,13 @@ export const CaixaView: React.FC = () => {
                     {itensConciliacao.map((item, idx) => (
                       <tr
                         key={item.id}
-                        className={item.duplicado ? 'bg-amber-50/60 opacity-70' : 'hover:bg-slate-50'}
+                        className={
+                          item.duplicado
+                            ? 'bg-amber-50/60 opacity-70'
+                            : item.revisaoObrigatoria
+                            ? 'bg-red-50/60 hover:bg-red-50'
+                            : 'hover:bg-slate-50'
+                        }
                       >
                         <td className="px-3 py-2">
                           <input
@@ -1386,6 +1463,16 @@ export const CaixaView: React.FC = () => {
                           <div className="text-slate-800 truncate" title={item.historico}>
                             {item.historico}
                           </div>
+                          {item.classificacaoOriginal && (
+                            <div className="text-[11px] text-slate-500">
+                              Rótulo extrato: {item.classificacaoOriginal}
+                            </div>
+                          )}
+                          {item.revisaoObrigatoria && (
+                            <div className="text-[11px] font-semibold text-[#B91C1C]">
+                              {item.motivoRevisao || 'Revisão obrigatória (não é receita)'}
+                            </div>
+                          )}
                           {item.documento && (
                             <div className="text-[11px] text-slate-500">Doc: {item.documento}</div>
                           )}
@@ -1468,86 +1555,27 @@ export const CaixaView: React.FC = () => {
         </div>
       )}
 
-      {/* ABA 4: PROJETOS / TERMOS DE FOMENTO (Lei 13.019/2014 art. 51) */}
+      {/* ABA 4: ANUIDADES × FICHA FINANCEIRA */}
+      {aba === 'anuidades' && <ConciliacaoAnuidadesPanel />}
+
+      {/* ABA 5: PROJETOS / TERMOS DE FOMENTO (Lei 13.019/2014 art. 51) */}
       {aba === 'projetos' && (
-        <div className="space-y-4">
-          <div className="bg-slate-50 border border-slate-200 rounded-lg p-4 text-sm text-slate-700">
-            <strong className="text-[#0F2744]">Segregação Contábil (MROSC — Lei nº 13.019/2014, art. 51):</strong>{' '}
-            Recursos de Termos de Fomento e editais culturais são movimentados em conta bancária específica e centro de custo próprio, jamais misturados ao saldo institucional da UBE-MS.
-          </div>
-
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {resumoProjetos.map((rp) => (
-              <div key={rp.centro.id} className="bg-white border border-slate-200 rounded-lg p-5 space-y-4">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="text-xs font-semibold uppercase tracking-wider text-slate-500">
-                      {rp.centro.tipo}
-                    </div>
-                    <h3 className="text-base font-bold text-[#0F2744] mt-0.5">{rp.centro.nome}</h3>
-                    <div className="text-xs text-slate-500 mt-0.5">{rp.contaVinculada}</div>
-                  </div>
-                  <span className="text-xs font-mono-num font-semibold text-slate-600">
-                    {rp.quantidade} lanç.
-                  </span>
-                </div>
-
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-2 border-t border-slate-100">
-                  <div>
-                    <div className="text-[11px] text-slate-500">Saldo Abertura</div>
-                    <div className="text-sm font-bold font-mono-num text-slate-800">
-                      {formatBRL(rp.saldoInicial)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Entradas</div>
-                    <div className="text-sm font-bold font-mono-num text-[#047857]">
-                      {formatBRL(rp.entradas)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Saídas</div>
-                    <div className="text-sm font-bold font-mono-num text-[#B91C1C]">
-                      {formatBRL(rp.saidas)}
-                    </div>
-                  </div>
-                  <div>
-                    <div className="text-[11px] text-slate-500">Saldo Segregado</div>
-                    <div className="text-sm font-bold font-mono-num text-[#0F2744]">
-                      {formatBRL(rp.saldoAtual)}
-                    </div>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between pt-2 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setDreCentroCusto(rp.centro.nome);
-                      setAba('dre');
-                    }}
-                    className="text-xs font-semibold text-[#0F2744] hover:underline"
-                  >
-                    Abrir Demonstrativo Mensal deste centro →
-                  </button>
-                  {podeEscrever && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNovoCentroCusto(rp.centro.nome);
-                        if (rp.centro.contaSegregada) setNovoConta(rp.centro.contaSegregada);
-                        setModalNovo(true);
-                      }}
-                      className="text-xs font-semibold text-[#047857] hover:underline"
-                    >
-                      + Lançar neste centro
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
+        <ProjetosFomentoPanel
+          exercicioAtivo={exercicioAtivo}
+          onAbrirDRE={(centroNome) => {
+            setDreCentroCusto(centroNome);
+            setAba('dre');
+          }}
+          onNovoLancamentoCentro={(centro) => {
+            setNovoCentroCusto(centro.nome);
+            setNovoRubricaId('');
+            if (centro.contaSegregada && contasLista.includes(centro.contaSegregada)) {
+              setNovoConta(centro.contaSegregada);
+            }
+            setModalNovo(true);
+          }}
+          onMensagem={(msg) => setMensagem(msg)}
+        />
       )}
 
       {/* Modal Novo Lançamento */}
@@ -1658,7 +1686,15 @@ export const CaixaView: React.FC = () => {
                   </label>
                   <select
                     value={novoCentroCusto}
-                    onChange={(e) => setNovoCentroCusto(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setNovoCentroCusto(val);
+                      setNovoRubricaId('');
+                      const cc = state.configEntidade.centrosCusto.find((c) => c.nome === val);
+                      if (cc?.contaSegregada && contasLista.includes(cc.contaSegregada)) {
+                        setNovoConta(cc.contaSegregada);
+                      }
+                    }}
                     className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
                   >
                     {centrosLista.map((c) => (
@@ -1682,6 +1718,71 @@ export const CaixaView: React.FC = () => {
                   />
                 </div>
               </div>
+
+              {isNovoTermoFomento && (
+                <div className="p-3.5 bg-slate-50 border border-slate-200 rounded-md space-y-3">
+                  <div className="text-xs font-bold text-[#0F2744] uppercase tracking-wide">
+                    Campos MROSC — Termo de Fomento
+                  </div>
+                  {novoTipo === 'Saída' && (
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Rubrica do Plano de Trabalho
+                      </label>
+                      <select
+                        value={novoRubricaId}
+                        onChange={(e) => setNovoRubricaId(e.target.value)}
+                        className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md bg-white"
+                      >
+                        <option value="">— Selecionar rubrica —</option>
+                        {(centroNovoSelecionado?.rubricas || []).map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.nome} (Previsto: {formatBRL(r.valorPrevisto)})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Doc. Fiscal (NF / Recibo)
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Ex: NF-e 1234"
+                        value={novoNumeroDocFiscal}
+                        onChange={(e) => setNovoNumeroDocFiscal(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-md bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        Favorecido / Fornecedor
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="Razão social ou nome"
+                        value={novoFavorecido}
+                        onChange={(e) => setNovoFavorecido(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-md bg-white"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-medium text-slate-700 mb-1">
+                        CNPJ / CPF Fornecedor
+                      </label>
+                      <input
+                        type="text"
+                        placeholder="00.000.000/0001-00"
+                        value={novoFornecedorCnpjCpf}
+                        onChange={(e) => setNovoFornecedorCnpjCpf(e.target.value)}
+                        className="w-full px-2.5 py-1.5 text-sm border border-slate-300 rounded-md bg-white font-mono-num"
+                      />
+                    </div>
+                  </div>
+                </div>
+              )}
 
               <div>
                 <label className="block text-xs font-medium text-slate-700 mb-1">Histórico</label>

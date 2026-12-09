@@ -5,6 +5,10 @@ import {
 } from '../domain/anuidadeRules';
 import { hojeISO, normalizeName, sanitizeId } from '../domain/formatters';
 import {
+  formatarHistoricoExtratoParcela,
+  formatarHistoricoPlanilhaAnuidade,
+} from '../domain/parcelaHistorico';
+import {
   Anuidade,
   AppDataState,
   DetalhamentoCaixaEspecie,
@@ -42,6 +46,9 @@ export const ATTACHED_CSV_PATHS = {
   prestacaoContas2024: '/assets/aistudio/Demonstra__o_UBE_2024_Presta__o_de_contas_2024_032b8a5d.csv',
   prestacaoContas2025: '/assets/aistudio/Demonstra__o_UBE_2025_Presta__o_de_contas_2025_f860635b.csv',
   prestacaoContas2026: '/assets/aistudio/Demonstra__o_UBE_2025_extrato_2026_2_75bdcdb8.csv',
+  pagamentosIdentificados: '/assets/aistudio/pagamentos_anuidade_identificados_033848bf.csv',
+  novosAssociadosCandidatos: '/assets/aistudio/novos_associados_candidatos_d3d67522.csv',
+  pendenciasCadastro: '/assets/aistudio/pendencias_cadastro_por_associado_2468e5a8.csv',
   caixaHistorico2022: [
     { nome: 'CAIXA UBE - 2022_JAN.csv', path: '/assets/aistudio/CAIXA_UBE_-_2022_JAN.csv' },
     { nome: 'CAIXA UBE - 2022_FEV.csv', path: '/assets/aistudio/CAIXA_UBE_-_2022_FEV.csv' },
@@ -89,14 +96,39 @@ function resolverMatriculaExtrato(item: ExtratoItemConciliacao): string | undefi
   return undefined;
 }
 
+const FALLBACK_CSV_PATHS = {
+  extrato2026: '/assets/aistudio/Demonstra__o_UBE_2025_Extratos_2026_6a89909d.csv',
+  prestacaoContas2026: '/assets/aistudio/Demonstra__o_UBE_2025_Presta__o_de_contas_2026_fa63114d.csv',
+};
+
 async function fetchTextSafe(url: string): Promise<string> {
   try {
     const res = await fetch(url);
     if (!res.ok) return '';
-    return await res.text();
+    const contentType = (res.headers.get('content-type') || '').toLowerCase();
+    if (contentType.includes('text/html')) return '';
+    const text = await res.text();
+    const head = text.trimStart().toLowerCase();
+    if (head.startsWith('<!doctype html') || head.startsWith('<html')) {
+      return '';
+    }
+    return text;
   } catch {
     return '';
   }
+}
+
+async function fetchTextWithFallback(
+  primaryUrl: string,
+  fallbackUrl: string,
+  label: string
+): Promise<string> {
+  const primary = await fetchTextSafe(primaryUrl);
+  if (primary) return primary;
+  console.warn(
+    `[seedLoader] Arquivo ${label} indisponível em "${primaryUrl}"; usando fallback "${fallbackUrl}".`
+  );
+  return fetchTextSafe(fallbackUrl);
 }
 
 function buildLancamentoFromExtrato(item: ExtratoItemConciliacao): Lancamento {
@@ -144,8 +176,16 @@ export async function carregarSeedInicialUBEMS(): Promise<AppDataState> {
     fetchTextSafe(ATTACHED_CSV_PATHS.anuidades2026),
     fetchTextSafe(ATTACHED_CSV_PATHS.prestacaoContas2024),
     fetchTextSafe(ATTACHED_CSV_PATHS.prestacaoContas2025),
-    fetchTextSafe(ATTACHED_CSV_PATHS.extrato2026),
-    fetchTextSafe(ATTACHED_CSV_PATHS.prestacaoContas2026),
+    fetchTextWithFallback(
+      ATTACHED_CSV_PATHS.extrato2026,
+      FALLBACK_CSV_PATHS.extrato2026,
+      'extrato2026'
+    ),
+    fetchTextWithFallback(
+      ATTACHED_CSV_PATHS.prestacaoContas2026,
+      FALLBACK_CSV_PATHS.prestacaoContas2026,
+      'prestacaoContas2026'
+    ),
   ]);
 
   const associados = parseAssociadosLimpoCSV(assocText);
@@ -213,6 +253,11 @@ export async function carregarSeedInicialUBEMS(): Promise<AppDataState> {
         dataPagamento: pag.dataEstimada,
         formaPagamento: 'PIX',
         status: 'Paga',
+        historico: formatarHistoricoPlanilhaAnuidade({
+          anoRecebimento: pag.anoRecebimento,
+          mes: pag.mes,
+          nomePlanilha: pag.nomePlanilha,
+        }),
       });
     }
   }
@@ -277,6 +322,11 @@ export async function carregarSeedInicialUBEMS(): Promise<AppDataState> {
         formaPagamento: 'PIX',
         status: 'Paga',
         lancamentoCaixaId: lancId,
+        historico: formatarHistoricoExtratoParcela({
+          conta: 'Conta Corrente BB',
+          documento: item.documento,
+          historicoLancamento: item.historico,
+        }),
       });
     }
   }
@@ -294,6 +344,7 @@ export async function carregarSeedInicialUBEMS(): Promise<AppDataState> {
     anuidades,
     parcelas,
     lancamentos,
+    creditos: [],
     planoContas: PLANO_CONTAS_INICIAL,
     configExercicios: CONFIG_EXERCICIOS_INICIAL,
     configEntidade: {
@@ -331,8 +382,16 @@ export async function mesclarAtualizacaoExtrato2026(
   const [dre2024Text, dre2025Text, extrato2026Text, dre2026Text, anuid2026Text] = await Promise.all([
     fetchTextSafe(ATTACHED_CSV_PATHS.prestacaoContas2024),
     fetchTextSafe(ATTACHED_CSV_PATHS.prestacaoContas2025),
-    fetchTextSafe(ATTACHED_CSV_PATHS.extrato2026),
-    fetchTextSafe(ATTACHED_CSV_PATHS.prestacaoContas2026),
+    fetchTextWithFallback(
+      ATTACHED_CSV_PATHS.extrato2026,
+      FALLBACK_CSV_PATHS.extrato2026,
+      'extrato2026'
+    ),
+    fetchTextWithFallback(
+      ATTACHED_CSV_PATHS.prestacaoContas2026,
+      FALLBACK_CSV_PATHS.prestacaoContas2026,
+      'prestacaoContas2026'
+    ),
     fetchTextSafe(ATTACHED_CSV_PATHS.anuidades2026),
   ]);
 
@@ -477,6 +536,11 @@ export async function mesclarAtualizacaoExtrato2026(
         formaPagamento: 'PIX',
         status: 'Paga',
         lancamentoCaixaId: lancId,
+        historico: formatarHistoricoExtratoParcela({
+          conta: 'Conta Corrente BB',
+          documento: item.documento,
+          historicoLancamento: item.historico,
+        }),
       });
     }
   }
@@ -519,6 +583,7 @@ export async function mesclarAtualizacaoExtrato2026(
     anuidades: atualizarStatusAnuidades(Array.from(anuidadesMap.values()), hoje),
     parcelas: [...estadoAtual.parcelas, ...novasParcelas],
     lancamentos: [...lancamentosAdicionados, ...lancamentosAtualizados],
+    creditos: estadoAtual.creditos || [],
     configEntidade: {
       ...estadoAtual.configEntidade,
       contasBancarias: contasAtualizadas,

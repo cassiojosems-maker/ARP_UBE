@@ -414,6 +414,9 @@ export interface ExtratoItemConciliacao {
   tipo: 'Entrada' | 'Saída' | 'Transferência';
   contaDestino?: string;
   categoriaSugerida: string;
+  classificacaoOriginal?: string;
+  revisaoObrigatoria?: boolean;
+  motivoRevisao?: string;
   cpfCnpjExtraido?: string;
   nomePagadorExtraido?: string;
   matriculaSugerida?: string;
@@ -516,22 +519,41 @@ export function extrairClassificacaoLinhaBB(
   return '';
 }
 
+const CNPJ_UBE_DIGITS = '02955649000191';
+
 /**
- * Classifica automaticamente um lançamento do extrato BB conforme regras da UBE-MS.
+ * Classifica automaticamente um lançamento do extrato BB conforme regras da UBE-MS (Bloco D1).
+ * - Preserva rótulo original no item/lançamento;
+ * - Entrada sem rótulo -> "A classificar" (não cai em "Camisetas e Bags" nem vira "Anuidade" só pelo nome);
+ * - "Pix Rejeitado" não é receita -> marcado para revisão;
+ * - Entrada do próprio CNPJ da UBE (02.955.649/0001-91) -> "Transferência entre contas".
  */
 export function sugerirClassificacaoExtrato(
   historico: string,
   complemento: string,
   classificacaoOriginal: string,
   tipoBase: 'Entrada' | 'Saída',
-  associadoMatch?: Associado
+  _associadoMatch?: Associado
 ): {
   tipo: 'Entrada' | 'Saída' | 'Transferência';
   categoria: string;
   contaDestino?: string;
+  revisaoObrigatoria?: boolean;
+  motivoRevisao?: string;
 } {
   const histNorm = normalizeName(historico + ' ' + complemento + ' ' + classificacaoOriginal);
   const classNorm = normalizeName(classificacaoOriginal);
+  const textoDigitos = `${historico} ${complemento}`.replace(/\D/g, '');
+
+  // Pix Rejeitado não é receita: marcar para revisão obrigatória
+  if (histNorm.includes('pix rejeitado')) {
+    return {
+      tipo: tipoBase,
+      categoria: 'A classificar',
+      revisaoObrigatoria: true,
+      motivoRevisao: 'Pix Rejeitado não é receita — revisar devolução/estorno antes de lançar.',
+    };
+  }
 
   // Aplicação / Resgate BB RF Simples Ágil -> Transferência entre contas (não é receita nem despesa)
   if (
@@ -547,6 +569,15 @@ export function sugerirClassificacaoExtrato(
     };
   }
 
+  // Entrada originada do próprio CNPJ da UBE (02.955.649/0001-91) -> Transferência entre contas
+  if (tipoBase === 'Entrada' && textoDigitos.includes(CNPJ_UBE_DIGITS)) {
+    return {
+      tipo: 'Transferência',
+      categoria: 'Transferência entre contas',
+      contaDestino: 'Conta Corrente BB',
+    };
+  }
+
   // Tarifas bancárias
   if (
     histNorm.includes('tarifa') ||
@@ -559,10 +590,11 @@ export function sugerirClassificacaoExtrato(
   }
 
   if (tipoBase === 'Entrada') {
-    if (
-      classNorm.includes('anuidade') ||
-      (!classNorm && associadoMatch)
-    ) {
+    // Entrada sem rótulo explícito da planilha vira "A classificar"
+    if (!classNorm) {
+      return { tipo: 'Entrada', categoria: 'A classificar' };
+    }
+    if (classNorm.includes('anuidade')) {
       return { tipo: 'Entrada', categoria: 'Anuidade' };
     }
     if (
@@ -582,7 +614,7 @@ export function sugerirClassificacaoExtrato(
     if (classNorm.includes('contrib') || classNorm.includes('doac')) {
       return { tipo: 'Entrada', categoria: 'Contribuições e Doações' };
     }
-    return { tipo: 'Entrada', categoria: 'Camisetas e Bags' };
+    return { tipo: 'Entrada', categoria: 'A classificar' };
   }
 
   // Saídas
@@ -728,6 +760,8 @@ export function parseExtratoBBCSV(
     const key = `${dataISO}|${parsed.centavos}|${normDoc(documento)}`;
     const duplicado = dupKeys.has(key);
 
+    const classifOriginalLimpa = classificacaoOriginal.trim().slice(0, 80) || undefined;
+
     itens.push({
       id: `ext_${dataISO.replace(/-/g, '')}_${i}_${sanitizeId(normDoc(documento) || String(parsed.centavos))}`,
       data: dataISO,
@@ -738,12 +772,15 @@ export function parseExtratoBBCSV(
       tipo: classif.tipo,
       contaDestino: classif.contaDestino,
       categoriaSugerida: classif.categoria,
+      classificacaoOriginal: classifOriginalLimpa,
+      revisaoObrigatoria: classif.revisaoObrigatoria,
+      motivoRevisao: classif.motivoRevisao,
       cpfCnpjExtraido: cpfCnpj,
       nomePagadorExtraido: nomePagador,
       matriculaSugerida: assocMatch?.matricula,
       nomeAssociadoSugerido: assocMatch?.nomeLiterario,
       duplicado,
-      selecionado: !duplicado,
+      selecionado: !duplicado && !classif.revisaoObrigatoria,
     });
   }
 

@@ -10,6 +10,7 @@ import {
   parseDeParaNomesCSV,
   parseDetalhamentoCaixaDRE,
   parseExtratoBBCSV,
+  sugerirClassificacaoExtrato,
 } from './csvParsers';
 import { calcularDemonstrativoMensal } from '../domain/anuidadeRules';
 import { CONFIG_ENTIDADE_INICIAL, PLANO_CONTAS_INICIAL } from './defaults';
@@ -127,13 +128,18 @@ test('Extrato BB 2026 atualizado (até 09/12/2026) + Demonstrativo 2026 fecham D
 
   assert.equal(marcia?.matriculaSugerida, 'UBE-0057');
   assert.equal(marcia?.categoriaSugerida, 'Anuidade');
+  assert.equal(marcia?.classificacaoOriginal, 'Anuidade');
   assert.equal(james?.matriculaSugerida, 'UBE-0042');
+  assert.equal(james?.categoriaSugerida, 'Anuidade');
   assert.equal(ismaelNov?.matriculaSugerida, 'UBE-0040');
+  assert.equal(ismaelNov?.categoriaSugerida, 'Anuidade');
   assert.equal(vicente?.categoriaSugerida, 'Camisetas e Bags');
+  assert.equal(vicente?.classificacaoOriginal, 'Aquisição');
   assert.equal(rosangelaF?.matriculaSugerida, 'UBE-0082');
   assert.equal(rosangelaF?.categoriaSugerida, 'Anuidade');
   assert.equal(rosangelaM?.matriculaSugerida, undefined);
   assert.equal(rosangelaM?.categoriaSugerida, 'Anuidade');
+  assert.equal(rosangelaM?.classificacaoOriginal, 'Anuidade');
   assert.equal(carmen?.matriculaSugerida, 'UBE-0017');
   assert.equal(carmen?.categoriaSugerida, 'Anuidade');
 
@@ -251,5 +257,58 @@ test('Prestação de Contas 2025 fecha DRE ao centavo (Diferença = 0 em todos o
   assert.deepEqual(dre.diferencaMes, Array(12).fill(0));
   assert.equal(detalhamentoCaixa?.totalCentavos, 48656);
 });
+
+test('Bloco D1: entrada sem rótulo vira A classificar, Pix Rejeitado pede revisão e CNPJ UBE vira Transferência', () => {
+  const assocFake = {
+    matricula: 'UBE-0026',
+    nomeCivil: 'Elias Borges de Campos',
+    nomeLiterario: 'Elias Borges',
+    aniversarioDDMM: '24/11',
+    dataFiliacao: '2004-04-13',
+    anoFiliacao: 2004,
+    regraAnuidade: 'ANTERIOR_2024' as const,
+    categoria: 'Efetivo' as const,
+    status: 'Ativo' as const,
+    email: 'elias@test.com',
+    telefone: '67999990000',
+    endereco: 'CG',
+    aliases: [],
+    observacoes: '',
+    criadoEm: '2024-01-01T00:00:00Z',
+    atualizadoEm: '2024-01-01T00:00:00Z',
+  };
+
+  // Entrada sem rótulo mesmo com associadoMatch não vira Anuidade nem Camisetas e Bags
+  const semRotulo = sugerirClassificacaoExtrato(
+    '821 Pix - Recebido',
+    '02/03 06:10 25715780144 ELIAS BORGES D',
+    '',
+    'Entrada',
+    assocFake
+  );
+  assert.equal(semRotulo.tipo, 'Entrada');
+  assert.equal(semRotulo.categoria, 'A classificar');
+
+  // Pix Rejeitado não é receita -> revisão obrigatória
+  const pixRej = sugerirClassificacaoExtrato(
+    '821 Pix Rejeitado',
+    '05/04 10:00 DEVOLUCAO PIX',
+    '',
+    'Entrada'
+  );
+  assert.equal(pixRej.revisaoObrigatoria, true);
+  assert.equal(pixRej.categoria, 'A classificar');
+
+  // Entrada do próprio CNPJ da UBE (02.955.649/0001-91) -> Transferência entre contas
+  const proprioCnpj = sugerirClassificacaoExtrato(
+    '821 Pix - Recebido',
+    '10/05 14:20 02955649000191 UNIAO BRASILEIRA DE ESCRITORES',
+    '',
+    'Entrada'
+  );
+  assert.equal(proprioCnpj.tipo, 'Transferência');
+  assert.equal(proprioCnpj.categoria, 'Transferência entre contas');
+});
+
 
 

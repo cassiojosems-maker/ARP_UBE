@@ -1,21 +1,33 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   CheckCircle2,
   Clock,
+  Copy,
+  Download,
   Eye,
   Mail,
+  MessageSquare,
   RefreshCw,
   Save,
   Send,
   Settings,
   ShieldAlert,
+  Upload,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { useAppStore } from '../../data/store';
 import { Anuidade, Associado, Cobranca, DestinatarioCobranca } from '../../domain/types';
 import { formatBRL, formatDateBR, hojeISO } from '../../domain/formatters';
 import { renderizarTemplateCobranca } from '../../domain/anuidadeRules';
+import {
+  AvisoOutroCanalItem,
+  gerarFilaCobrancaAppsScript,
+  ObservacaoCreditoCobranca,
+  ResultadoImportacaoRetornoAppsScript,
+} from '../../domain/cobrancaAppsScript';
+import { obterSaldoCreditoPendente } from '../../domain/creditoRules';
 import {
   converterTextoParaHtmlSimples,
   createEmailProvider,
@@ -50,6 +62,8 @@ export const CobrancaView: React.FC<CobrancaViewProps> = ({
     podeEscrever,
     usuarioAtualLabel,
     registrarCobranca,
+    registrarExportacaoFilaAppsScript,
+    importarRetornoCobrancaAppsScript,
     salvarAssociado,
     salvarConfigEntidade,
   } = useAppStore();
@@ -93,6 +107,14 @@ export const CobrancaView: React.FC<CobrancaViewProps> = ({
   const [enviandoLote, setEnviandoLote] = useState(false);
   const [progresso, setProgresso] = useState({ atual: 0, total: 0 });
   const [resultadosEnvio, setResultadosEnvio] = useState<DestinatarioCobranca[]>([]);
+
+  // Apps Script (Gmail UBE) — Exportação de fila e importação de retorno
+  const inputRetornoRef = useRef<HTMLInputElement | null>(null);
+  const [outroCanalAviso, setOutroCanalAviso] = useState<AvisoOutroCanalItem[]>([]);
+  const [obsCreditoExport, setObsCreditoExport] = useState<ObservacaoCreditoCobranca[]>([]);
+  const [resumoImportRetorno, setResumoImportRetorno] =
+    useState<ResultadoImportacaoRetornoAppsScript | null>(null);
+  const [copiadoMat, setCopiadoMat] = useState<string | null>(null);
 
   useEffect(() => {
     if (matriculaInicial) {
@@ -161,7 +183,7 @@ export const CobrancaView: React.FC<CobrancaViewProps> = ({
         travadoRecente: diasDesde !== null && diasDesde < diasTrava,
       };
 
-      if (assoc.email && assoc.email.includes('@')) {
+      if (!assoc.anonimizado && assoc.email && assoc.email.includes('@')) {
         listCom.push(item);
       } else {
         listSem.push(item);
@@ -236,6 +258,84 @@ export const CobrancaView: React.FC<CobrancaViewProps> = ({
       'Provedor alterado para E-mail Manual (mailto:). Você já pode disparar cobranças diretamente pelo seu aplicativo de e-mail.'
     );
     setTimeout(() => setAvisoInline(''), 5000);
+  };
+
+  const handleExportarFilaAppsScript = () => {
+    const res = gerarFilaCobrancaAppsScript({
+      associados: state.associados,
+      anuidades: state.anuidades,
+      cobrancas: state.cobrancas,
+      creditos: state.creditos || [],
+      exercicioRef,
+      incluirAnteriores,
+      diasTravaCobranca: cfgExercicio.diasTravaCobranca ?? 15,
+      permitirRecobrancaTravados,
+      chavePix: cfgExercicio.chavePix || state.configEntidade.chavePixPadrao,
+      hojeISO: hoje,
+      desmarcados,
+      filtroIndividualMat: filtroIndividualMat || undefined,
+    });
+
+    setOutroCanalAviso(res.contatarOutroCanal);
+    setObsCreditoExport(res.observacoesCreditoTesouraria);
+
+    // Download CSV com BOM UTF-8
+    const blob = new Blob([res.csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = res.nomeArquivo;
+    a.click();
+    URL.revokeObjectURL(url);
+
+    // Audita EXPORTAR_FILA_COBRANCA (sem criar registro em cobrancas)
+    registrarExportacaoFilaAppsScript({
+      quantidade: res.linhas.length,
+      totalCentavos: res.totalCentavos,
+      exercicios: res.exerciciosUnicos,
+      nomeArquivo: res.nomeArquivo,
+      anuidadesRecalculadas: res.anuidadesRecalculadas,
+    });
+
+    setAvisoInline(
+      `Fila exportada (${res.nomeArquivo}): ${res.linhas.length} associado(s), total ${formatBRL(
+        res.totalCentavos
+      )}. Saldos e status foram recalculados antes da exportação.`
+    );
+  };
+
+  const handleImportarRetornoAppsScript = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      const text = String(reader.result || '');
+      const res = importarRetornoCobrancaAppsScript(text);
+      setResumoImportRetorno(res);
+      setAvisoInline(
+        `Retorno importado (${file.name}): ${res.totalEnviados} enviado(s), ${res.totalFalhas} falha(s), ${res.jaImportadas} linha(s) já importada(s) antes.`
+      );
+    };
+    reader.readAsText(file, 'utf-8');
+  };
+
+  const handleCopiarMensagemOutroCanal = async (item: AvisoOutroCanalItem) => {
+    const texto = montarCorpoEmail({
+      associado: item.associado,
+      anuidades: item.anuidades,
+      saldoTotal: item.saldoTotal,
+      exercicios: item.exercicios,
+      ultimaCobrancaDias: null,
+      travadoRecente: false,
+    });
+    try {
+      await navigator.clipboard.writeText(texto);
+      setCopiadoMat(item.associado.matricula);
+      setTimeout(() => setCopiadoMat(null), 3000);
+    } catch {
+      setAvisoInline('Não foi possível copiar automaticamente; selecione a mensagem na aba Prévia.');
+    }
   };
 
   const handleSalvarEmailRapido = (assoc: Associado) => {
@@ -378,7 +478,9 @@ export const CobrancaView: React.FC<CobrancaViewProps> = ({
           <div className="text-xs text-slate-600 bg-white border border-slate-200 rounded-md px-3 py-2">
             Provedor:{' '}
             <strong className="text-[#0F2744]">
-              {state.configEntidade.provedorEmail === 'emailjs'
+              {state.configEntidade.provedorEmail === 'apps_script'
+                ? 'Apps Script (Gmail UBE — 100/dia)'
+                : state.configEntidade.provedorEmail === 'emailjs'
                 ? `EmailJS (${enviosMesEmailJs}/${emailJsCfg.limiteMensal}/mês)`
                 : state.configEntidade.provedorEmail === 'firebase_trigger'
                 ? 'Firebase Trigger Email (mail/)'
@@ -397,6 +499,214 @@ export const CobrancaView: React.FC<CobrancaViewProps> = ({
           )}
         </div>
       </div>
+
+      {/* Painel Integração Google Apps Script (Gmail UBE — contato.ube.ms@gmail.com) */}
+      <div
+        className={`rounded-lg border p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-3 ${
+          state.configEntidade.provedorEmail === 'apps_script'
+            ? 'bg-[#0F2744]/5 border-[#0F2744]/30'
+            : 'bg-white border-slate-200'
+        }`}
+      >
+        <div className="space-y-0.5">
+          <div className="text-sm font-bold text-[#0F2744] flex items-center gap-2">
+            <Mail className="w-4 h-4" />
+            Integração Google Apps Script (Gmail UBE — contato.ube.ms@gmail.com)
+          </div>
+          <p className="text-xs text-slate-600">
+            Exporte a fila selecionada em CSV (sem CPF/endereço/telefone, LGPD) para disparo pela
+            planilha <strong>Cobrança UBE</strong> (100 destinatários/dia) e importe depois o{' '}
+            <code>retorno_cobranca_*.csv</code> para atualizar histórico e trava de reenvio.
+          </p>
+        </div>
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={handleExportarFilaAppsScript}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-white bg-[#0F2744] rounded-md hover:bg-[#193B63] whitespace-nowrap"
+          >
+            <Download className="w-3.5 h-3.5" />
+            Exportar fila para Apps Script
+          </button>
+          {podeEscrever && (
+            <>
+              <input
+                ref={inputRetornoRef}
+                type="file"
+                accept=".csv,text/csv"
+                onChange={handleImportarRetornoAppsScript}
+                className="hidden"
+              />
+              <button
+                type="button"
+                onClick={() => inputRetornoRef.current?.click()}
+                className="inline-flex items-center gap-1.5 px-3.5 py-2 text-xs font-semibold text-[#0F2744] bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Upload className="w-3.5 h-3.5" />
+                Importar retorno do Apps Script
+              </button>
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Resumo da importação do retorno do Apps Script */}
+      {resumoImportRetorno && (
+        <div className="bg-white border border-slate-300 rounded-lg p-4 space-y-3">
+          <div className="flex items-start justify-between gap-2">
+            <div>
+              <h3 className="text-sm font-bold text-[#0F2744]">
+                Resumo da Importação do Retorno (Apps Script)
+              </h3>
+              <p className="text-xs text-slate-600 mt-0.5">
+                <strong className="text-[#047857]">
+                  {resumoImportRetorno.totalEnviados} enviado(s)
+                </strong>
+                {' • '}
+                <strong
+                  className={
+                    resumoImportRetorno.totalFalhas > 0 ? 'text-[#B91C1C]' : 'text-slate-700'
+                  }
+                >
+                  {resumoImportRetorno.totalFalhas} falha(s)
+                </strong>
+                {' • '}
+                <strong className="text-slate-700">
+                  {resumoImportRetorno.jaImportadas} linha(s) já importada(s) antes
+                </strong>
+                {resumoImportRetorno.ignoradosTeste > 0 && (
+                  <> • {resumoImportRetorno.ignoradosTeste} linha(s) de teste ignorada(s)</>
+                )}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setResumoImportRetorno(null)}
+              className="text-slate-400 hover:text-slate-700"
+              aria-label="Fechar resumo de importação"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          {resumoImportRetorno.falhasDetalhe.length > 0 && (
+            <div className="bg-red-50 border border-red-200 rounded-md p-3 space-y-1.5">
+              <div className="text-xs font-bold text-[#B91C1C]">
+                Detalhes das falhas ({resumoImportRetorno.falhasDetalhe.length}):
+              </div>
+              <ul className="space-y-1 text-xs text-red-900">
+                {resumoImportRetorno.falhasDetalhe.map((f, idx) => (
+                  <li key={`${f.matricula}_${idx}`}>
+                    <strong className="font-mono-num">{f.matricula}</strong> ({f.email}) —{' '}
+                    {f.detalhe}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Aviso "Contatar por outro canal" após exportação da fila */}
+      {outroCanalAviso.length > 0 && (
+        <div className="bg-amber-50 border border-amber-300 rounded-lg overflow-hidden">
+          <div className="px-4 py-3 border-b border-amber-200 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2 text-sm font-bold text-amber-950">
+              <MessageSquare className="w-4 h-4 text-[#B45309] shrink-0" />
+              Contatar por outro canal ({outroCanalAviso.length}) — WhatsApp / telefone
+            </div>
+            <button
+              type="button"
+              onClick={() => setOutroCanalAviso([])}
+              className="text-amber-700 hover:text-amber-950"
+              aria-label="Fechar aviso outro canal"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <div className="px-4 py-2 text-xs text-amber-900 bg-amber-100/50 border-b border-amber-200">
+            Associados anonimizados e sem e-mail foram excluídos do CSV. Associados com oposição a
+            comunicação estão marcados com <code>oposicao_comunicacao=true</code>. Utilize a
+            mensagem padrão abaixo para contato por WhatsApp quando aplicável.
+          </div>
+          <div className="divide-y divide-amber-200/70 max-h-60 overflow-y-auto bg-white">
+            {outroCanalAviso.map((item) => (
+              <div
+                key={`${item.associado.matricula}_${item.motivo}`}
+                className="px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs"
+              >
+                <div>
+                  <span className="font-semibold text-slate-900">
+                    {item.associado.nomeLiterario || item.associado.nomeCivil}
+                  </span>{' '}
+                  <span className="font-mono-num text-slate-500">
+                    ({item.associado.matricula})
+                  </span>{' '}
+                  •{' '}
+                  <span className="font-semibold text-[#B45309]">
+                    {item.motivo === 'sem_email'
+                      ? 'Sem e-mail cadastrado'
+                      : item.motivo === 'anonimizado'
+                      ? 'Cadastro anonimizado (LGPD)'
+                      : 'Oposição à comunicação por e-mail'}
+                  </span>{' '}
+                  • Exercícios: {item.exercicios.join(', ')} •{' '}
+                  <strong className="font-mono-num text-[#B91C1C]">
+                    {formatBRL(item.saldoTotal)}
+                  </strong>
+                </div>
+                {item.motivo !== 'anonimizado' && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCopiarMensagemOutroCanal(item)}
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-xs font-medium text-[#0F2744] bg-slate-100 hover:bg-slate-200 rounded"
+                  >
+                    <Copy className="w-3.5 h-3.5" />
+                    {copiadoMat === item.associado.matricula
+                      ? 'Mensagem copiada!'
+                      : 'Copiar mensagem (WhatsApp)'}
+                  </button>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Aviso de créditos pendentes para a tesouraria (Apps Script / Cobrança) */}
+      {obsCreditoExport.length > 0 && (
+        <div className="bg-sky-50 border border-sky-200 rounded-lg p-4 space-y-2">
+          <div className="flex items-center justify-between gap-2">
+            <div className="text-xs font-bold text-[#0F2744]">
+              Aviso à tesouraria: {obsCreditoExport.length} associado(s) na fila possuem crédito
+              pendente
+            </div>
+            <button
+              type="button"
+              onClick={() => setObsCreditoExport([])}
+              className="text-sky-700 hover:text-sky-950"
+              aria-label="Fechar aviso de créditos"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+          <p className="text-xs text-slate-700">
+            O crédito pendente NÃO entra na cobrança e NÃO abate o saldo devido automaticamente.
+            Revise na Ficha Financeira antes de disparar o e-mail, se aplicável.
+          </p>
+          <ul className="text-xs text-slate-800 space-y-1">
+            {obsCreditoExport.map((obs) => (
+              <li key={obs.matricula}>
+                <span className="font-mono-num text-slate-500">{obs.matricula}</span> ·{' '}
+                <strong>{obs.nomeLiterario}</strong> — Crédito pendente:{' '}
+                <strong className="font-mono-num text-[#0F2744]">
+                  {formatBRL(obs.creditoPendenteCentavos)}
+                </strong>{' '}
+                (saldo devido na fila: {formatBRL(obs.saldoDevidoCentavos)})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       {/* Alerta útil quando EmailJS ainda não tem credenciais preenchidas */}
       {emailJsSemCredenciais && (
@@ -610,6 +920,20 @@ export const CobrancaView: React.FC<CobrancaViewProps> = ({
                             </div>
                             <div className="text-xs text-slate-500 font-mono-num">
                               {item.associado.matricula}
+                              {obterSaldoCreditoPendente(
+                                item.associado.matricula,
+                                state.creditos || []
+                              ) > 0 && (
+                                <span className="ml-2 text-[#0F2744] font-semibold">
+                                  · Crédito pendente:{' '}
+                                  {formatBRL(
+                                    obterSaldoCreditoPendente(
+                                      item.associado.matricula,
+                                      state.creditos || []
+                                    )
+                                  )}
+                                </span>
+                              )}
                             </div>
                           </td>
                           <td className="px-4 py-2.5 text-slate-700 text-xs">{item.associado.email}</td>
@@ -947,19 +1271,29 @@ export const CobrancaView: React.FC<CobrancaViewProps> = ({
                 ← Voltar
               </button>
 
-              {podeEscrever && (
-                <button
-                  type="button"
-                  disabled={
-                    enviandoLote || selecionadosEnvio.length === 0 || emailJsBloqueado
-                  }
-                  onClick={() => setConfirmOpen(true)}
-                  className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#047857] rounded-md hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap shrink-0"
-                >
-                  <Send className="w-4 h-4" />
-                  Enviar {selecionadosEnvio.length} e-mail(s) agora
-                </button>
-              )}
+              {podeEscrever &&
+                (state.configEntidade.provedorEmail === 'apps_script' ? (
+                  <button
+                    type="button"
+                    onClick={handleExportarFilaAppsScript}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#0F2744] rounded-md hover:bg-[#193B63] whitespace-nowrap shrink-0"
+                  >
+                    <Download className="w-4 h-4" />
+                    Exportar fila para Apps Script ({selecionadosEnvio.length})
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={
+                      enviandoLote || selecionadosEnvio.length === 0 || emailJsBloqueado
+                    }
+                    onClick={() => setConfirmOpen(true)}
+                    className="inline-flex items-center gap-2 px-5 py-2.5 text-sm font-medium text-white bg-[#047857] rounded-md hover:bg-emerald-800 disabled:opacity-50 whitespace-nowrap shrink-0"
+                  >
+                    <Send className="w-4 h-4" />
+                    Enviar {selecionadosEnvio.length} e-mail(s) agora
+                  </button>
+                ))}
             </div>
           </div>
 

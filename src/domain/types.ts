@@ -22,6 +22,7 @@ export interface Associado {
   dataFiliacao: string; // YYYY-MM-DD or ''
   anoFiliacao: number | null;
   regraAnuidade: RegraAnuidade;
+  renunciaIsencao1oAno?: boolean;
   categoria: CategoriaAssociado;
   ataIsencao?: string;
   status: StatusAssociado;
@@ -32,6 +33,9 @@ export interface Associado {
   cpf?: string;
   aliases: string[];
   pendenciasCadastro?: string;
+  dadosIncompletos?: boolean;
+  filiacaoProvisoria?: boolean;
+  dataFiliacaoConfirmada?: boolean;
   observacoes: string;
   oposicaoComunicacao?: boolean;
   anonimizado?: boolean;
@@ -55,6 +59,7 @@ export interface Anuidade {
   dataVencimento: string; // YYYY-MM-DD
   status: StatusAnuidade;
   acordoId?: string;
+  motivoUltimoEstorno?: string;
 }
 
 export type FormaPagamento = 'PIX' | 'Dinheiro' | 'Transferência' | 'Boleto' | '';
@@ -76,6 +81,7 @@ export interface Parcela {
   status: StatusParcela;
   lancamentoCaixaId?: string;
   reciboNumero?: string;
+  historico?: string;
   motivoEstorno?: string;
 }
 
@@ -105,6 +111,38 @@ export interface Lancamento {
   conciliado: boolean;
   origem: OrigemLancamento;
   estornoDeId?: string;
+  classificacaoOriginal?: string;
+  rubricaId?: string;
+  numeroDocumentoFiscal?: string;
+  fornecedorCnpjCpf?: string;
+}
+
+export type OrigemCreditoAssociado =
+  | 'excedente_pagamento'
+  | 'pagamento_1o_ano'
+  | 'sem_anuidade_gerada';
+
+export type StatusCreditoAssociado =
+  | 'pendente'
+  | 'aplicado'
+  | 'reclassificado'
+  | 'devolvido';
+
+export interface CreditoAssociado {
+  id: string; // cred_<lancamentoId ou idPagamento>
+  matricula: string;
+  data: string; // YYYY-MM-DD
+  valor: number; // centavos (> 0)
+  origem: OrigemCreditoAssociado;
+  lancamentoId?: string;
+  documento?: string;
+  exercicioReferencia?: number;
+  status: StatusCreditoAssociado;
+  decisao?: string; // texto até 300
+  anuidadeAplicadaId?: string;
+  decididoPor?: string;
+  decididoEm?: string;
+  criadoEm: string;
 }
 
 export interface PlanoConta {
@@ -128,7 +166,7 @@ export interface ConfigExercicio {
   diasTravaCobranca: number; // 15
 }
 
-export type ProvedorEmailTipo = 'emailjs' | 'firebase_trigger' | 'manual';
+export type ProvedorEmailTipo = 'emailjs' | 'firebase_trigger' | 'manual' | 'apps_script';
 
 export interface EmailJsConfig {
   serviceId: string;
@@ -147,12 +185,44 @@ export interface ContaBancariaConfig {
   saldoAberturaPorAno: Record<string, number>; // centavos
 }
 
+export interface MetaFomento {
+  id: string;
+  descricao: string;
+  indicador: string;
+  previsto: string;
+  realizado?: string;
+  justificativa?: string;
+}
+
+export interface RubricaFomento {
+  id: string;
+  nome: string;
+  valorPrevisto: number; // centavos
+}
+
+export interface ParcelaRepasseFomento {
+  numero: number;
+  valor: number; // centavos
+  dataPrevista: string; // YYYY-MM-DD
+}
+
 export interface CentroCustoConfig {
   id: string;
   nome: string;
   tipo: 'Institucional' | 'Termo de Fomento';
   contaSegregada?: string;
   ativo: boolean;
+  numeroTermo?: string;
+  orgaoConcedente?: string;
+  objeto?: string;
+  vigenciaInicio?: string; // YYYY-MM-DD
+  vigenciaFim?: string; // YYYY-MM-DD
+  valorTotal?: number; // centavos
+  contrapartida?: number; // centavos
+  metas?: MetaFomento[];
+  rubricas?: RubricaFomento[];
+  parcelasRepasse?: ParcelaRepasseFomento[];
+  rodapeLegalMrosc?: string;
 }
 
 export interface LayoutExtratoSalvo {
@@ -196,6 +266,8 @@ export interface ConfigEntidade {
   sequenciaRecibos: Record<string, number>; // ano -> último número de recibo
   layoutsExtrato: LayoutExtratoSalvo[];
   detalhamentoCaixaPorAno?: Record<string, DetalhamentoCaixaEspecie>;
+  gerarAnuidadesAutomaticamente?: boolean;
+  rodapeLegalMroscPadrao?: string;
 }
 
 export interface DestinatarioCobranca {
@@ -215,6 +287,7 @@ export interface Cobranca {
   exerciciosCobrados: number[];
   destinatarios: DestinatarioCobranca[];
   provedorUsado: ProvedorEmailTipo;
+  chavesImportadas?: string[];
 }
 
 export interface VinculoPendente {
@@ -238,6 +311,7 @@ export interface Auditoria {
   colecao: string;
   docId: string;
   resumo?: string;
+  refs?: string;
   antes?: string;
   depois?: string;
 }
@@ -246,6 +320,7 @@ export interface AppDataState {
   associados: Associado[];
   anuidades: Anuidade[];
   parcelas: Parcela[];
+  creditos: CreditoAssociado[];
   lancamentos: Lancamento[];
   planoContas: PlanoConta[];
   configExercicios: Record<number, ConfigExercicio>;

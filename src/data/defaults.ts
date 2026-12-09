@@ -205,6 +205,9 @@ export const CONFIG_ENTIDADE_INICIAL: ConfigEntidade = {
       colClassificacao: 7,
     },
   ],
+  gerarAnuidadesAutomaticamente: true,
+  rodapeLegalMroscPadrao:
+    'Lei nº 13.019/2014, arts. 51 (conta específica), 53 (pagamentos por transferência eletrônica), 63 a 72 (prestação de contas); Decreto Municipal regulamentador aplicável.',
 };
 
 export const USUARIOS_INICIAIS: UsuarioSistema[] = [

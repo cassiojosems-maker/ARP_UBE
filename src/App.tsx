@@ -25,6 +25,7 @@ import { Associado } from './domain/types';
 import { ErrorBoundary } from './ui/components/ErrorBoundary';
 import { FichaFinanceiraModal } from './ui/components/FichaFinanceiraModal';
 import { RegistrarPagamentoModal } from './ui/components/RegistrarPagamentoModal';
+import { SyncQueueModal } from './ui/components/SyncQueueModal';
 import { PainelView } from './ui/views/PainelView';
 import { AssociadosView } from './ui/views/AssociadosView';
 import { AnuidadesView } from './ui/views/AnuidadesView';
@@ -47,15 +48,23 @@ const AppShell: React.FC = () => {
     state,
     loading,
     authState,
+    syncStatus,
     entrarComGoogle,
     sairDaConta,
     migrarParaNuvem,
   } = useAppStore();
 
   const [rota, setRota] = useState<Rota>('painel');
+  const [syncModalAberto, setSyncModalAberto] = useState(false);
   const [menuMobileAberto, setMenuMobileAberto] = useState(false);
   const [cobrancaMatriculaInicial, setCobrancaMatriculaInicial] = useState<string | undefined>(undefined);
   const [configAbaInicial, setConfigAbaInicial] = useState<ConfigAba | undefined>(undefined);
+  const [associadosAbaInicial, setAssociadosAbaInicial] = useState<'lista' | 'pendencias' | undefined>(
+    undefined
+  );
+  const [caixaAbaInicial, setCaixaAbaInicial] = useState<
+    'livro' | 'dre' | 'extrato' | 'anuidades' | 'projetos' | undefined
+  >(undefined);
 
   useEffect(() => {
     window.scrollTo({ top: 0 });
@@ -158,6 +167,8 @@ const AppShell: React.FC = () => {
   const navegar = (dest: Rota) => {
     if (dest !== 'cobranca') setCobrancaMatriculaInicial(undefined);
     if (dest !== 'configuracoes') setConfigAbaInicial(undefined);
+    if (dest !== 'associados') setAssociadosAbaInicial(undefined);
+    if (dest !== 'caixa') setCaixaAbaInicial(undefined);
     setRota(dest);
     setMenuMobileAberto(false);
   };
@@ -302,6 +313,26 @@ const AppShell: React.FC = () => {
                     <strong className="text-slate-900">Modo local:</strong> os dados ficam só neste
                     navegador. Habilite o Firebase para salvar na nuvem.
                   </span>
+                  {syncStatus.total > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSyncModalAberto(true)}
+                      className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded border whitespace-nowrap shrink-0 ${
+                        syncStatus.status === 'erro'
+                          ? 'bg-red-50 text-[#B91C1C] border-red-200 hover:bg-red-100'
+                          : 'bg-amber-50 text-[#B45309] border-amber-200 hover:bg-amber-100'
+                      }`}
+                    >
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          syncStatus.status === 'erro' ? 'bg-[#B91C1C]' : 'bg-[#B45309]'
+                        }`}
+                      />
+                      {syncStatus.status === 'erro'
+                        ? `${syncStatus.comErro} com erro`
+                        : `${syncStatus.pendentes} pendente${syncStatus.pendentes > 1 ? 's' : ''}`}
+                    </button>
+                  )}
                 </div>
               ) : (
                 <div className="flex items-center gap-2 text-xs text-[#047857] min-w-0">
@@ -310,6 +341,33 @@ const AppShell: React.FC = () => {
                     <strong>Firebase sincronizado</strong> ({authState.user?.email} —{' '}
                     {authState.papel})
                   </span>
+                  <button
+                    type="button"
+                    onClick={() => setSyncModalAberto(true)}
+                    title="Abrir fila de sincronização com a nuvem"
+                    className={`inline-flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded border whitespace-nowrap shrink-0 transition-colors ${
+                      syncStatus.status === 'erro'
+                        ? 'bg-red-50 text-[#B91C1C] border-red-200 hover:bg-red-100'
+                        : syncStatus.status === 'pendente'
+                        ? 'bg-amber-50 text-[#B45309] border-amber-200 hover:bg-amber-100'
+                        : 'bg-emerald-50 text-[#047857] border-emerald-200 hover:bg-emerald-100'
+                    }`}
+                  >
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        syncStatus.status === 'erro'
+                          ? 'bg-[#B91C1C]'
+                          : syncStatus.status === 'pendente'
+                          ? 'bg-[#B45309]'
+                          : 'bg-[#047857]'
+                      }`}
+                    />
+                    {syncStatus.status === 'erro'
+                      ? `${syncStatus.comErro} com erro`
+                      : syncStatus.status === 'pendente'
+                      ? `${syncStatus.pendentes} pendente${syncStatus.pendentes > 1 ? 's' : ''}`
+                      : 'Sincronizado'}
+                  </button>
                 </div>
               )}
             </div>
@@ -373,10 +431,16 @@ const AppShell: React.FC = () => {
               onAbrirFicha={handleAbrirFicha}
               onAbrirPagamento={(mat) => handleAbrirPagamento(mat)}
               onCobrarPorEmail={handleCobrarPorEmail}
+              onIrParaPendencias={() => {
+                setAssociadosAbaInicial('pendencias');
+                setRota('associados');
+                setMenuMobileAberto(false);
+              }}
             />
           )}
           {rota === 'associados' && (
             <AssociadosView
+              abaInicial={associadosAbaInicial}
               onAbrirFicha={handleAbrirFicha}
               onIrParaVinculos={() => navegar('importar')}
             />
@@ -387,7 +451,7 @@ const AppShell: React.FC = () => {
               onAbrirPagamento={handleAbrirPagamento}
             />
           )}
-          {rota === 'caixa' && <CaixaView />}
+          {rota === 'caixa' && <CaixaView abaInicial={caixaAbaInicial} />}
           {rota === 'cobranca' && (
             <CobrancaView
               matriculaInicial={cobrancaMatriculaInicial}
@@ -398,7 +462,15 @@ const AppShell: React.FC = () => {
               }}
             />
           )}
-          {rota === 'importar' && <ImportarExportarView />}
+          {rota === 'importar' && (
+            <ImportarExportarView
+              onAbrirConciliacaoD3={() => {
+                setCaixaAbaInicial('anuidades');
+                setRota('caixa');
+                setMenuMobileAberto(false);
+              }}
+            />
+          )}
           {rota === 'configuracoes' && <ConfiguracoesView abaInicial={configAbaInicial} />}
         </main>
       </div>
@@ -421,6 +493,8 @@ const AppShell: React.FC = () => {
         valorInicialCentavos={pagamentoModal.valorCentavos}
         onClose={() => setPagamentoModal({ open: false })}
       />
+
+      <SyncQueueModal open={syncModalAberto} onClose={() => setSyncModalAberto(false)} />
     </div>
   );
 };

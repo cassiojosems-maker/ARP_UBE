@@ -69,6 +69,41 @@ service cloud.firestore {
       return !(key in data) || (data[key] is bool);
     }
 
+    function isStringListUpTo30(lst) {
+      return lst is list
+        && lst.size() <= 30
+        && (lst.size() <= 0 || lst[0] is string)
+        && (lst.size() <= 1 || lst[1] is string)
+        && (lst.size() <= 2 || lst[2] is string)
+        && (lst.size() <= 3 || lst[3] is string)
+        && (lst.size() <= 4 || lst[4] is string)
+        && (lst.size() <= 5 || lst[5] is string)
+        && (lst.size() <= 6 || lst[6] is string)
+        && (lst.size() <= 7 || lst[7] is string)
+        && (lst.size() <= 8 || lst[8] is string)
+        && (lst.size() <= 9 || lst[9] is string)
+        && (lst.size() <= 10 || lst[10] is string)
+        && (lst.size() <= 11 || lst[11] is string)
+        && (lst.size() <= 12 || lst[12] is string)
+        && (lst.size() <= 13 || lst[13] is string)
+        && (lst.size() <= 14 || lst[14] is string)
+        && (lst.size() <= 15 || lst[15] is string)
+        && (lst.size() <= 16 || lst[16] is string)
+        && (lst.size() <= 17 || lst[17] is string)
+        && (lst.size() <= 18 || lst[18] is string)
+        && (lst.size() <= 19 || lst[19] is string)
+        && (lst.size() <= 20 || lst[20] is string)
+        && (lst.size() <= 21 || lst[21] is string)
+        && (lst.size() <= 22 || lst[22] is string)
+        && (lst.size() <= 23 || lst[23] is string)
+        && (lst.size() <= 24 || lst[24] is string)
+        && (lst.size() <= 25 || lst[25] is string)
+        && (lst.size() <= 26 || lst[26] is string)
+        && (lst.size() <= 27 || lst[27] is string)
+        && (lst.size() <= 28 || lst[28] is string)
+        && (lst.size() <= 29 || lst[29] is string);
+    }
+
     // -------------------------------------------------------------------------
     // Entity Validation Blueprints
     // -------------------------------------------------------------------------
@@ -88,8 +123,9 @@ service cloud.firestore {
       return data.keys().hasAll(['matricula', 'nomeCivil', 'nomeLiterario', 'categoria', 'status'])
         && data.keys().hasOnly([
           'matricula', 'nomeCivil', 'nomeLiterario', 'aniversarioDDMM', 'dataFiliacao',
-          'anoFiliacao', 'regraAnuidade', 'categoria', 'ataIsencao', 'status', 'dataStatus',
+          'anoFiliacao', 'regraAnuidade', 'renunciaIsencao1oAno', 'categoria', 'ataIsencao', 'status', 'dataStatus',
           'email', 'telefone', 'endereco', 'cpf', 'aliases', 'pendenciasCadastro',
+          'dadosIncompletos', 'filiacaoProvisoria', 'dataFiliacaoConfirmada',
           'observacoes', 'oposicaoComunicacao', 'anonimizado', 'criadoEm', 'atualizadoEm'
         ])
         && data.matricula is string && data.matricula.size() >= 1 && data.matricula.size() <= 32
@@ -99,6 +135,7 @@ service cloud.firestore {
         && isOptionalString(data, 'dataFiliacao', 20)
         && (!('anoFiliacao' in data) || data.anoFiliacao == null || data.anoFiliacao is number)
         && (!('regraAnuidade' in data) || data.regraAnuidade in ['NOVO_2024', 'ANTERIOR_2024', ''])
+        && isOptionalBool(data, 'renunciaIsencao1oAno')
         && data.categoria in ['Efetivo', 'Honorário/Benemérito', 'Isento por deliberação']
         && isOptionalString(data, 'ataIsencao', 200)
         && data.status in ['Ativo', 'Licenciado', 'Desligado', 'A confirmar']
@@ -107,8 +144,11 @@ service cloud.firestore {
         && isOptionalString(data, 'telefone', 60)
         && isOptionalString(data, 'endereco', 350)
         && isOptionalString(data, 'cpf', 20)
-        && (!('aliases' in data) || (data.aliases is list && data.aliases.size() <= 30 && (data.aliases.size() == 0 || data.aliases[0] is string)))
+        && (!('aliases' in data) || isStringListUpTo30(data.aliases))
         && isOptionalString(data, 'pendenciasCadastro', 300)
+        && isOptionalBool(data, 'dadosIncompletos')
+        && isOptionalBool(data, 'filiacaoProvisoria')
+        && isOptionalBool(data, 'dataFiliacaoConfirmada')
         && isOptionalString(data, 'observacoes', 1000)
         && isOptionalBool(data, 'oposicaoComunicacao')
         && isOptionalBool(data, 'anonimizado')
@@ -124,7 +164,7 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'matricula', 'nomeLiterario', 'exercicio', 'valorIntegral',
           'percentualDesconto', 'motivoDesconto', 'valorDevido', 'valorPago',
-          'saldo', 'dataVencimento', 'status', 'acordoId'
+          'saldo', 'dataVencimento', 'status', 'acordoId', 'motivoUltimoEstorno'
         ])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 64
         && data.matricula is string && data.matricula.size() >= 1 && data.matricula.size() <= 32
@@ -138,7 +178,8 @@ service cloud.firestore {
         && data.saldo is number && data.saldo >= 0
         && data.dataVencimento is string && data.dataVencimento.size() <= 20
         && data.status in ['Isento', 'Quitada', 'Parcial', 'Em aberto', 'Vencida']
-        && isOptionalString(data, 'acordoId', 64);
+        && isOptionalString(data, 'acordoId', 64)
+        && isOptionalString(data, 'motivoUltimoEstorno', 300);
     }
 
     function isValidParcela(data) {
@@ -149,9 +190,9 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'anuidadeId', 'acordoId', 'matricula', 'exercicio', 'numero',
           'totalParcelas', 'vencimento', 'valor', 'valorPago', 'dataPagamento',
-          'formaPagamento', 'status', 'lancamentoCaixaId', 'reciboNumero', 'motivoEstorno'
+          'formaPagamento', 'status', 'lancamentoCaixaId', 'reciboNumero', 'historico', 'motivoEstorno'
         ])
-        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.anuidadeId is string && data.anuidadeId.size() >= 1 && data.anuidadeId.size() <= 64
         && isOptionalString(data, 'acordoId', 64)
         && data.matricula is string && data.matricula.size() >= 1 && data.matricula.size() <= 32
@@ -164,8 +205,9 @@ service cloud.firestore {
         && isOptionalString(data, 'dataPagamento', 20)
         && (!('formaPagamento' in data) || data.formaPagamento in ['PIX', 'Dinheiro', 'Transferência', 'Boleto', ''])
         && data.status in ['Paga', 'A vencer', 'Vencida', 'Cancelada']
-        && isOptionalString(data, 'lancamentoCaixaId', 80)
+        && isOptionalString(data, 'lancamentoCaixaId', 128)
         && isOptionalString(data, 'reciboNumero', 40)
+        && isOptionalString(data, 'historico', 500)
         && isOptionalString(data, 'motivoEstorno', 300);
     }
 
@@ -177,9 +219,10 @@ service cloud.firestore {
         && data.keys().hasOnly([
           'id', 'data', 'tipo', 'conta', 'contaDestino', 'categoria', 'centroCusto',
           'historico', 'documento', 'cpfCnpjContraparte', 'nomeContraparte',
-          'valor', 'parcelaId', 'comprovanteUrl', 'conciliado', 'origem', 'estornoDeId'
+          'valor', 'parcelaId', 'comprovanteUrl', 'conciliado', 'origem', 'estornoDeId',
+          'classificacaoOriginal', 'rubricaId', 'numeroDocumentoFiscal', 'fornecedorCnpjCpf'
         ])
-        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.data is string && data.data.size() >= 8 && data.data.size() <= 20
         && data.tipo in ['Entrada', 'Saída', 'Transferência']
         && data.conta is string && data.conta.size() >= 1 && data.conta.size() <= 120
@@ -190,12 +233,39 @@ service cloud.firestore {
         && isOptionalString(data, 'documento', 120)
         && isOptionalString(data, 'cpfCnpjContraparte', 30)
         && isOptionalString(data, 'nomeContraparte', 200)
-        && data.valor is number && data.valor >= 0
-        && isOptionalString(data, 'parcelaId', 80)
+        && data.valor is number && (data.valor >= 0 || data.origem == 'Estorno')
+        && isOptionalString(data, 'parcelaId', 128)
         && isOptionalString(data, 'comprovanteUrl', 500)
         && data.conciliado is bool
-        && data.origem in ['Manual', 'Import extrato', 'Baixa de parcela', 'Estorno']
-        && isOptionalString(data, 'estornoDeId', 80);
+        && data.origem in ['Manual', 'Import extrato', 'Import caixa histórico', 'Baixa de parcela', 'Estorno']
+        && isOptionalString(data, 'estornoDeId', 80)
+        && isOptionalString(data, 'classificacaoOriginal', 80)
+        && isOptionalString(data, 'rubricaId', 64)
+        && isOptionalString(data, 'numeroDocumentoFiscal', 60)
+        && isOptionalString(data, 'fornecedorCnpjCpf', 20);
+    }
+
+    function isValidCreditoAssociado(data) {
+      return data.keys().hasAll(['id', 'matricula', 'data', 'valor', 'origem', 'status', 'criadoEm'])
+        && data.keys().hasOnly([
+          'id', 'matricula', 'data', 'valor', 'origem', 'lancamentoId', 'documento',
+          'exercicioReferencia', 'status', 'decisao', 'anuidadeAplicadaId',
+          'decididoPor', 'decididoEm', 'criadoEm'
+        ])
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
+        && data.matricula is string && data.matricula.size() >= 1 && data.matricula.size() <= 32
+        && data.data is string && data.data.size() >= 8 && data.data.size() <= 20
+        && data.valor is number && data.valor > 0
+        && data.origem in ['excedente_pagamento', 'pagamento_1o_ano', 'sem_anuidade_gerada']
+        && isOptionalString(data, 'lancamentoId', 128)
+        && isOptionalString(data, 'documento', 120)
+        && isOptionalNumber(data, 'exercicioReferencia')
+        && data.status in ['pendente', 'aplicado', 'reclassificado', 'devolvido']
+        && isOptionalString(data, 'decisao', 300)
+        && isOptionalString(data, 'anuidadeAplicadaId', 64)
+        && isOptionalString(data, 'decididoPor', 200)
+        && isOptionalString(data, 'decididoEm', 40)
+        && data.criadoEm is string && data.criadoEm.size() >= 8 && data.criadoEm.size() <= 40;
     }
 
     function isValidPlanoConta(data) {
@@ -236,7 +306,8 @@ service cloud.firestore {
           'nome', 'sigla', 'cnpj', 'endereco', 'emailTesouraria', 'telefoneTesouraria',
           'chavePixPadrao', 'baseLegalLgpd', 'provedorEmail', 'emailJsConfig',
           'contasBancarias', 'centrosCusto', 'saldosAbertura', 'sequenciaRecibos',
-          'layoutsExtrato'
+          'layoutsExtrato', 'detalhamentoCaixaPorAno', 'gerarAnuidadesAutomaticamente',
+          'rodapeLegalMroscPadrao'
         ])
         && data.nome is string && data.nome.size() >= 1 && data.nome.size() <= 200
         && data.sigla is string && data.sigla.size() >= 1 && data.sigla.size() <= 40
@@ -246,12 +317,16 @@ service cloud.firestore {
         && isOptionalString(data, 'telefoneTesouraria', 60)
         && isOptionalString(data, 'chavePixPadrao', 200)
         && isOptionalString(data, 'baseLegalLgpd', 2500)
-        && (!('provedorEmail' in data) || data.provedorEmail in ['emailjs', 'firebase_trigger', 'manual']);
+        && (!('provedorEmail' in data) || data.provedorEmail in ['emailjs', 'firebase_trigger', 'manual', 'apps_script'])
+        && isOptionalBool(data, 'gerarAnuidadesAutomaticamente')
+        && isOptionalString(data, 'rodapeLegalMroscPadrao', 1000)
+        && (!('centrosCusto' in data) || (data.centrosCusto is list && data.centrosCusto.size() <= 50))
+        && (!('detalhamentoCaixaPorAno' in data) || data.detalhamentoCaixaPorAno is map);
     }
 
     function isValidCobranca(data) {
       return data.keys().hasAll(['id', 'data', 'usuario', 'exerciciosCobrados', 'destinatarios', 'provedorUsado'])
-        && data.keys().hasOnly(['id', 'data', 'usuario', 'exerciciosCobrados', 'destinatarios', 'provedorUsado'])
+        && data.keys().hasOnly(['id', 'data', 'usuario', 'exerciciosCobrados', 'destinatarios', 'provedorUsado', 'chavesImportadas'])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
         && data.data is string && data.data.size() <= 40
         && data.usuario is string && data.usuario.size() <= 200
@@ -259,7 +334,8 @@ service cloud.firestore {
         && (data.exerciciosCobrados.size() == 0 || data.exerciciosCobrados[0] is number)
         && data.destinatarios is list && data.destinatarios.size() <= 300
         && (data.destinatarios.size() == 0 || data.destinatarios[0] is map)
-        && data.provedorUsado in ['emailjs', 'firebase_trigger', 'manual'];
+        && data.provedorUsado in ['emailjs', 'firebase_trigger', 'manual', 'apps_script']
+        && (!('chavesImportadas' in data) || (data.chavesImportadas is list && data.chavesImportadas.size() <= 500 && (data.chavesImportadas.size() == 0 || data.chavesImportadas[0] is string)));
     }
 
     function isValidVinculoPendente(data) {
@@ -268,7 +344,7 @@ service cloud.firestore {
           'id', 'nomeOrigem', 'origem', 'exercicios', 'matriculaSugerida',
           'nomeSugerido', 'confianca', 'resolvido', 'matriculaVinculada'
         ])
-        && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
+        && data.id is string && data.id.size() >= 1 && data.id.size() <= 128
         && data.nomeOrigem is string && data.nomeOrigem.size() >= 1 && data.nomeOrigem.size() <= 200
         && data.origem is string && data.origem.size() <= 120
         && isOptionalString(data, 'exercicios', 100)
@@ -281,7 +357,7 @@ service cloud.firestore {
 
     function isValidAuditoria(data) {
       return data.keys().hasAll(['id', 'quem', 'uid', 'quando', 'acao', 'colecao', 'docId'])
-        && data.keys().hasOnly(['id', 'quem', 'uid', 'quando', 'acao', 'colecao', 'docId', 'resumo', 'antes', 'depois'])
+        && data.keys().hasOnly(['id', 'quem', 'uid', 'quando', 'acao', 'colecao', 'docId', 'resumo', 'refs', 'antes', 'depois'])
         && data.id is string && data.id.size() >= 1 && data.id.size() <= 80
         && data.quem is string && data.quem.size() <= 200
         && data.uid == request.auth.uid
@@ -290,6 +366,7 @@ service cloud.firestore {
         && data.colecao is string && data.colecao.size() <= 60
         && data.docId is string && data.docId.size() <= 128
         && isOptionalString(data, 'resumo', 500)
+        && isOptionalString(data, 'refs', 500)
         && isOptionalString(data, 'antes', 4000)
         && isOptionalString(data, 'depois', 4000);
     }
@@ -329,7 +406,17 @@ service cloud.firestore {
       allow list: if isAuthorizedStaff();
       allow create: if isVerifiedUser() && isValidId(anuidadeId) && isValidAnuidade(incoming()) && isTesouraria();
       allow update: if isVerifiedUser() && isValidId(anuidadeId) && isValidAnuidade(incoming()) && isTesouraria()
-        && incoming().id == existing().id && incoming().matricula == existing().matricula && incoming().exercicio == existing().exercicio;
+        && incoming().id == existing().id && incoming().matricula == existing().matricula && incoming().exercicio == existing().exercicio
+        && (
+          incoming().valorPago >= existing().valorPago
+          || (
+            'motivoUltimoEstorno' in incoming()
+            && incoming().motivoUltimoEstorno is string
+            && incoming().motivoUltimoEstorno.size() >= 1
+            && incoming().motivoUltimoEstorno.size() <= 300
+            && (!('motivoUltimoEstorno' in existing()) || incoming().motivoUltimoEstorno != existing().motivoUltimoEstorno)
+          )
+        );
       allow delete: if isVerifiedUser() && isValidId(anuidadeId) && isAdmin();
     }
 
@@ -340,6 +427,19 @@ service cloud.firestore {
       allow update: if isVerifiedUser() && isValidId(parcelaId) && isValidParcela(incoming()) && isTesouraria()
         && incoming().id == existing().id;
       allow delete: if isVerifiedUser() && isValidId(parcelaId) && isAdmin();
+    }
+
+    match /creditos/{creditoId} {
+      allow get: if isVerifiedUser() && isValidId(creditoId) && isAuthorizedStaff();
+      allow list: if isAuthorizedStaff();
+      allow create: if isVerifiedUser() && isValidId(creditoId) && isValidCreditoAssociado(incoming()) && isTesouraria()
+        && incoming().id == creditoId;
+      allow update: if isVerifiedUser() && isValidId(creditoId) && isValidCreditoAssociado(incoming()) && isTesouraria()
+        && incoming().id == existing().id
+        && incoming().matricula == existing().matricula
+        && incoming().criadoEm == existing().criadoEm
+        && (existing().status == 'pendente' || isAdmin());
+      allow delete: if false;
     }
 
     match /lancamentos/{lancamentoId} {
@@ -363,7 +463,7 @@ service cloud.firestore {
     match /configExercicios/{ano} {
       allow get: if isVerifiedUser() && isValidId(ano) && isAuthorizedStaff();
       allow list: if isAuthorizedStaff();
-      allow create: if isVerifiedUser() && isValidId(ano) && isValidConfigExercicio(incoming()) && isAdmin();
+      allow create: if isVerifiedUser() && isValidId(ano) && isValidConfigExercicio(incoming()) && isTesouraria();
       allow update: if isVerifiedUser() && isValidId(ano) && isValidConfigExercicio(incoming()) && isAdmin()
         && incoming().ano == existing().ano;
       allow delete: if isVerifiedUser() && isValidId(ano) && isAdmin();

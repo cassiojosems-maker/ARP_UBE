@@ -1,10 +1,12 @@
 import React, { useMemo, useState, useEffect } from 'react';
-import { CheckCircle2, Download, X } from 'lucide-react';
+import { CheckCircle2, Download, FileText, X } from 'lucide-react';
 import { FormaPagamento } from '../../domain/types';
 import { alocarPagamentoFIFO } from '../../domain/anuidadeRules';
 import { formatBRL, hojeISO, parseBRLToCentavos } from '../../domain/formatters';
 import { PagamentoRegistradoInfo, useAppStore } from '../../data/store';
 import { gerarReciboPagamentoPDF } from '../../data/pdfGenerators';
+import { ReciboModal } from './ReciboModal';
+import { PARCELA_HISTORICO_MAX_LEN } from '../../domain/parcelaHistorico';
 
 interface RegistrarPagamentoModalProps {
   open: boolean;
@@ -29,9 +31,11 @@ export const RegistrarPagamentoModal: React.FC<RegistrarPagamentoModalProps> = (
   const [formaPagamento, setFormaPagamento] = useState<FormaPagamento>('PIX');
   const [contaDestino, setContaDestino] = useState('Conta Corrente BB');
   const [documento, setDocumento] = useState('');
+  const [historico, setHistorico] = useState('');
   const [alocacoesManuais, setAlocacoesManuais] = useState<Record<string, string>>({});
   const [erro, setErro] = useState('');
   const [reciboGerado, setReciboGerado] = useState<PagamentoRegistradoInfo | null>(null);
+  const [verPreviaRecibo, setVerPreviaRecibo] = useState(false);
 
   useEffect(() => {
     if (open) {
@@ -45,9 +49,11 @@ export const RegistrarPagamentoModal: React.FC<RegistrarPagamentoModalProps> = (
       setFormaPagamento('PIX');
       setContaDestino('Conta Corrente BB');
       setDocumento('');
+      setHistorico('');
       setAlocacoesManuais({});
       setErro('');
       setReciboGerado(null);
+      setVerPreviaRecibo(false);
     }
   }, [open, matriculaInicial, valorInicialCentavos]);
 
@@ -96,6 +102,7 @@ export const RegistrarPagamentoModal: React.FC<RegistrarPagamentoModalProps> = (
         formaPagamento,
         contaDestino,
         documento: documento.trim(),
+        historico: historico.trim() || undefined,
         alocacaoCustom: customList.length > 0 ? customList : undefined,
         parcelaIdEspecifica,
       });
@@ -149,11 +156,19 @@ export const RegistrarPagamentoModal: React.FC<RegistrarPagamentoModalProps> = (
               </div>
             </div>
 
-            <div className="flex items-center justify-end gap-3">
+            <div className="flex flex-wrap items-center justify-end gap-2.5">
               <button
                 type="button"
-                onClick={() =>
-                  gerarReciboPagamentoPDF({
+                onClick={() => setVerPreviaRecibo(true)}
+                className="inline-flex items-center gap-2 px-3.5 py-2 text-sm font-medium bg-white border border-slate-300 text-slate-800 rounded-md hover:bg-slate-50 transition-colors whitespace-nowrap"
+              >
+                <FileText className="w-4 h-4 text-[#2EAE65]" />
+                Visualizar Recibo (UBE)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  void gerarReciboPagamentoPDF({
                     associado: reciboGerado.associado,
                     valorCentavos: reciboGerado.valorCentavos,
                     dataPagamentoISO: reciboGerado.dataPagamento,
@@ -163,8 +178,8 @@ export const RegistrarPagamentoModal: React.FC<RegistrarPagamentoModalProps> = (
                     entidade: state.configEntidade,
                     usuarioEmissor: usuarioAtualLabel,
                     lancamento: reciboGerado.lancamento,
-                  })
-                }
+                  });
+                }}
                 className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium bg-[#0F2744] text-white rounded-md hover:bg-[#163357] transition-colors whitespace-nowrap"
               >
                 <Download className="w-4 h-4" />
@@ -289,6 +304,21 @@ export const RegistrarPagamentoModal: React.FC<RegistrarPagamentoModalProps> = (
               </div>
             </div>
 
+            <div>
+              <label htmlFor="pgto-historico" className="block text-xs font-medium text-slate-700 mb-1">
+                Histórico / Origem da planilha (opcional)
+              </label>
+              <input
+                id="pgto-historico"
+                type="text"
+                maxLength={PARCELA_HISTORICO_MAX_LEN}
+                value={historico}
+                onChange={(e) => setHistorico(e.target.value)}
+                placeholder="Ex.: Planilha Anuidades 2025, aba Março, linha 14 — PIX Banco do Brasil"
+                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-md focus:outline-none focus:ring-2 focus:ring-[#0F2744]"
+              />
+            </div>
+
             {/* Alocação FIFO sugerida */}
             {matricula && (
               <div className="border border-slate-200 rounded-md p-4 bg-slate-50 space-y-2">
@@ -375,6 +405,31 @@ export const RegistrarPagamentoModal: React.FC<RegistrarPagamentoModalProps> = (
           </form>
         )}
       </div>
+
+      {reciboGerado && (
+        <ReciboModal
+          open={verPreviaRecibo}
+          dadosIniciais={{
+            reciboNumero: reciboGerado.reciboNumero,
+            nomeCivil: reciboGerado.associado.nomeCivil,
+            nomeLiterario: reciboGerado.associado.nomeLiterario,
+            matricula: reciboGerado.associado.matricula,
+            valorCentavos: reciboGerado.valorCentavos,
+            dataPagamentoISO: reciboGerado.dataPagamento,
+            formaPagamento: reciboGerado.formaPagamento,
+            contaDestino: reciboGerado.lancamento.conta,
+            documentoComprovante:
+              reciboGerado.lancamento.documento !== reciboGerado.reciboNumero
+                ? reciboGerado.lancamento.documento
+                : undefined,
+            referencia: reciboGerado.referencia,
+            entidade: state.configEntidade,
+            usuarioEmissor: usuarioAtualLabel,
+            cidadeUf: 'Campo Grande — MS',
+          }}
+          onClose={() => setVerPreviaRecibo(false)}
+        />
+      )}
     </div>
   );
 };

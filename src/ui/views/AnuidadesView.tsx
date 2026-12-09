@@ -22,6 +22,13 @@ import { criarConfigExercicioPadrao } from '../../data/defaults';
 import { downloadCSVBR } from '../../data/csvParsers';
 import { StatusAnuidadeLabel, StatusParcelaLabel } from '../components/StatusText';
 import { ConfirmDialog } from '../components/ConfirmDialog';
+import { ReciboModal } from '../components/ReciboModal';
+import {
+  criarReciboModelo,
+  DadosReciboUBE,
+  montarDadosReciboDeParcela,
+} from '../../domain/reciboModel';
+import { obterHistoricoExibicaoParcela } from '../../domain/parcelaHistorico';
 
 interface AnuidadesViewProps {
   onAbrirFicha: (assoc: Associado) => void;
@@ -37,6 +44,7 @@ export const AnuidadesView: React.FC<AnuidadesViewProps> = ({
     exercicioAtivo,
     setExercicioAtivo,
     podeEscrever,
+    usuarioAtualLabel,
     gerarAnuidadesLote,
     parcelarAnuidade,
     criarAcordoMultiExercicio,
@@ -48,6 +56,10 @@ export const AnuidadesView: React.FC<AnuidadesViewProps> = ({
   const [busca, setBusca] = useState('');
   const [filtroStatus, setFiltroStatus] = useState('todos');
   const [mensagem, setMensagem] = useState('');
+  const [reciboModal, setReciboModal] = useState<{
+    dados: DadosReciboUBE;
+    permitirEdicao: boolean;
+  } | null>(null);
 
   // Modal Prévia de Geração em Lote
   const [modalLote, setModalLote] = useState(false);
@@ -197,6 +209,26 @@ export const AnuidadesView: React.FC<AnuidadesViewProps> = ({
               </option>
             ))}
           </select>
+
+          <button
+            type="button"
+            onClick={() =>
+              setReciboModal({
+                dados: criarReciboModelo({
+                  entidade: state.configEntidade,
+                  usuarioEmissor: usuarioAtualLabel,
+                  associadoExemplo: state.associados.find((a) => !a.anonimizado),
+                  exercicio: exercicioAtivo,
+                  valorIntegralCentavos: configAtual.valorIntegral,
+                }),
+                permitirEdicao: true,
+              })
+            }
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 text-sm font-medium bg-white border border-slate-300 text-slate-800 rounded-md hover:bg-slate-50 whitespace-nowrap shrink-0"
+          >
+            <FileText className="w-4 h-4 text-[#2EAE65]" />
+            Modelo de Recibo
+          </button>
 
           {podeEscrever && (
             <>
@@ -495,30 +527,67 @@ export const AnuidadesView: React.FC<AnuidadesViewProps> = ({
                               {p.reciboNumero}
                             </span>
                           )}
+                          {(() => {
+                            const lanc = p.lancamentoCaixaId
+                              ? state.lancamentos.find((l) => l.id === p.lancamentoCaixaId)
+                              : undefined;
+                            const hist = obterHistoricoExibicaoParcela(p, lanc);
+                            return hist ? (
+                              <p className="text-[11px] text-slate-500 mt-0.5 max-w-[260px] truncate" title={hist}>
+                                {hist}
+                              </p>
+                            ) : null;
+                          })()}
                         </td>
                         <td className="py-2.5 px-4 text-right">
-                          {podeEscrever && p.status !== 'Paga' && p.status !== 'Cancelada' && (
-                            <button
-                              type="button"
-                              onClick={() => onAbrirPagamento(p.matricula, p.id, p.valor)}
-                              className="px-2.5 py-1 text-xs font-medium bg-[#0F2744] text-white rounded hover:bg-[#163357]"
-                            >
-                              Baixar
-                            </button>
-                          )}
-                          {podeEscrever && p.status === 'Paga' && (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setEstornoId(p.id);
-                                setMotivoEstorno('');
-                              }}
-                              className="inline-flex items-center gap-1 text-red-700 hover:text-red-900 font-medium"
-                            >
-                              <RotateCcw className="w-3 h-3" />
-                              Estornar
-                            </button>
-                          )}
+                          <div className="inline-flex items-center justify-end gap-2.5">
+                            {p.status === 'Paga' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  const lanc = p.lancamentoCaixaId
+                                    ? state.lancamentos.find((l) => l.id === p.lancamentoCaixaId)
+                                    : undefined;
+                                  setReciboModal({
+                                    dados: montarDadosReciboDeParcela({
+                                      parcela: p,
+                                      associado: assoc,
+                                      lancamento: lanc,
+                                      entidade: state.configEntidade,
+                                      usuarioEmissor: usuarioAtualLabel,
+                                    }),
+                                    permitirEdicao: false,
+                                  });
+                                }}
+                                className="inline-flex items-center gap-1 text-[#0F2744] hover:text-[#14532D] font-medium whitespace-nowrap"
+                              >
+                                <FileText className="w-3.5 h-3.5" />
+                                Recibo
+                              </button>
+                            )}
+                            {podeEscrever && p.status !== 'Paga' && p.status !== 'Cancelada' && (
+                              <button
+                                type="button"
+                                onClick={() => onAbrirPagamento(p.matricula, p.id, p.valor)}
+                                className="px-2.5 py-1 text-xs font-medium bg-[#0F2744] text-white rounded hover:bg-[#163357]"
+                              >
+                                Baixar
+                              </button>
+                            )}
+                            {podeEscrever && p.status === 'Paga' && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setEstornoId(p.id);
+                                  setMotivoEstorno('');
+                                }}
+                                className="inline-flex items-center gap-1 text-red-700 hover:text-red-900 font-medium whitespace-nowrap"
+                              >
+                                <RotateCcw className="w-3 h-3" />
+                                Estornar
+                              </button>
+                            )}
+                          </div>
                         </td>
                       </tr>
                     );
@@ -858,6 +927,13 @@ export const AnuidadesView: React.FC<AnuidadesViewProps> = ({
           />
         </div>
       </ConfirmDialog>
+
+      <ReciboModal
+        open={Boolean(reciboModal)}
+        dadosIniciais={reciboModal?.dados || null}
+        permitirEdicao={Boolean(reciboModal?.permitirEdicao)}
+        onClose={() => setReciboModal(null)}
+      />
     </div>
   );
 };

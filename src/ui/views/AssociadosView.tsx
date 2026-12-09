@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowUpDown,
@@ -17,18 +17,28 @@ import {
   StatusAssociado,
 } from '../../domain/types';
 import {
+  formatBRL,
   formatDateBR,
   hojeISO,
   maskCPF,
   normalizeName,
 } from '../../domain/formatters';
 import { isAssociadoInadimplente } from '../../domain/anuidadeRules';
+import {
+  CampoFocoFicha,
+  gerarPendenciasCadastroCSV,
+  GravidadePendencia,
+  listarPendenciasCadastro,
+} from '../../domain/pendenciasCadastro';
+import { obterSaldoCreditoPendente } from '../../domain/creditoRules';
 import { downloadCSVBR } from '../../data/csvParsers';
+import { gerarPendenciasCadastroPDF } from '../../data/pdfGenerators';
 import { StatusAssociadoLabel } from '../components/StatusText';
 
 interface AssociadosViewProps {
   onAbrirFicha: (assoc: Associado) => void;
   onIrParaVinculos: () => void;
+  abaInicial?: 'lista' | 'pendencias';
 }
 
 const PAGE_SIZE = 15;
@@ -36,16 +46,24 @@ const PAGE_SIZE = 15;
 export const AssociadosView: React.FC<AssociadosViewProps> = ({
   onAbrirFicha,
   onIrParaVinculos,
+  abaInicial,
 }) => {
-  const { state, podeEscrever, isAdmin, salvarAssociado } = useAppStore();
+  const { state, podeEscrever, isAdmin, usuarioAtualLabel, salvarAssociado } = useAppStore();
   const hoje = hojeISO();
 
-  const [aba, setAba] = useState<'lista' | 'pendencias'>('lista');
+  const [aba, setAba] = useState<'lista' | 'pendencias'>(abaInicial || 'lista');
+  useEffect(() => {
+    if (abaInicial) setAba(abaInicial);
+  }, [abaInicial]);
+
   const [busca, setBusca] = useState('');
   const [filtroStatus, setFiltroStatus] = useState<string>('todos');
   const [filtroCategoria, setFiltroCategoria] = useState<string>('todos');
   const [filtroRegra, setFiltroRegra] = useState<string>('todos');
   const [filtroSituacao, setFiltroSituacao] = useState<string>('todos');
+  const [filtroSomenteCredito, setFiltroSomenteCredito] = useState(false);
+  const [filtroGravidade, setFiltroGravidade] = useState<'TODAS' | GravidadePendencia>('TODAS');
+  const [filtroSomenteCriadaPagamento, setFiltroSomenteCriadaPagamento] = useState(false);
   const [ordenacao, setOrdenacao] = useState<'matricula' | 'nomeLiterario' | 'anoFiliacao'>('matricula');
   const [ordemAsc, setOrdemAsc] = useState(true);
   const [pagina, setPagina] = useState(1);
@@ -54,6 +72,38 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
   const [editandoNovo, setEditandoNovo] = useState(false);
   const [form, setForm] = useState<Associado | null>(null);
   const [erroForm, setErroForm] = useState('');
+  const [campoFocoInicial, setCampoFocoInicial] = useState<CampoFocoFicha | null>(null);
+
+  const nomeCivilRef = useRef<HTMLInputElement | null>(null);
+  const dataFiliacaoRef = useRef<HTMLInputElement | null>(null);
+  const regraRef = useRef<HTMLSelectElement | null>(null);
+  const emailRef = useRef<HTMLInputElement | null>(null);
+  const telefoneRef = useRef<HTMLInputElement | null>(null);
+  const enderecoRef = useRef<HTMLInputElement | null>(null);
+  const aniversarioRef = useRef<HTMLInputElement | null>(null);
+  const statusRef = useRef<HTMLSelectElement | null>(null);
+
+  useEffect(() => {
+    if (!modalAberto || !campoFocoInicial) return;
+    const timer = setTimeout(() => {
+      const targetMap: Record<CampoFocoFicha, HTMLElement | null> = {
+        nomeCivil: nomeCivilRef.current,
+        dataFiliacao: dataFiliacaoRef.current,
+        regraAnuidade: regraRef.current,
+        email: emailRef.current,
+        telefone: telefoneRef.current,
+        endereco: enderecoRef.current,
+        aniversarioDDMM: aniversarioRef.current,
+        status: statusRef.current,
+      };
+      const el = targetMap[campoFocoInicial];
+      if (el) {
+        el.focus();
+        el.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      }
+    }, 60);
+    return () => clearTimeout(timer);
+  }, [modalAberto, campoFocoInicial]);
 
   const inadimplenciaMap = useMemo(() => {
     const map = new Map<string, boolean>();
@@ -63,21 +113,36 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
     return map;
   }, [state.associados, state.anuidades, hoje]);
 
-  const pendencias = useMemo(() => {
-    const semEmail = state.associados.filter((a) => !a.email && a.status === 'Ativo');
-    const semDataFiliacao = state.associados.filter(
-      (a) => !a.dataFiliacao && !a.anoFiliacao && a.status === 'Ativo'
-    );
-    const statusConfirmar = state.associados.filter((a) => a.status === 'A confirmar');
-    const vinculosAbertos = state.vinculosPendentes.filter((v) => !v.resolvido);
-    return { semEmail, semDataFiliacao, statusConfirmar, vinculosAbertos };
-  }, [state.associados, state.vinculosPendentes]);
+  const creditosPorMat = useMemo(() => {
+    const map = new Map<string, number>();
+    for (const a of state.associados) {
+      const saldo = obterSaldoCreditoPendente(a.matricula, state.creditos || []);
+      if (saldo > 0) map.set(a.matricula, saldo);
+    }
+    return map;
+  }, [state.associados, state.creditos]);
 
-  const totalPendencias =
-    pendencias.semEmail.length +
-    pendencias.semDataFiliacao.length +
-    pendencias.statusConfirmar.length +
-    pendencias.vinculosAbertos.length;
+  const vinculosAbertos = useMemo(
+    () => state.vinculosPendentes.filter((v) => !v.resolvido),
+    [state.vinculosPendentes]
+  );
+
+  const pendenciasLista = useMemo(
+    () => listarPendenciasCadastro(state.associados, state.anuidades, state.creditos || []),
+    [state.associados, state.anuidades, state.creditos]
+  );
+
+  const pendenciasFiltradas = useMemo(
+    () =>
+      pendenciasLista.filter((item) => {
+        if (filtroGravidade !== 'TODAS' && item.avaliacao.gravidade !== filtroGravidade) return false;
+        if (filtroSomenteCriadaPagamento && !item.avaliacao.criadaPorPagamento) return false;
+        return true;
+      }),
+    [pendenciasLista, filtroGravidade, filtroSomenteCriadaPagamento]
+  );
+
+  const totalPendencias = pendenciasLista.length;
 
   const filtrados = useMemo(() => {
     const q = normalizeName(busca);
@@ -96,6 +161,7 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
         if (filtroSituacao === 'inadimplente' && !inad) return false;
         if (filtroSituacao === 'adimplente' && inad) return false;
       }
+      if (filtroSomenteCredito && !(creditosPorMat.get(a.matricula) ?? 0)) return false;
       return true;
     });
 
@@ -115,6 +181,8 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
     filtroCategoria,
     filtroRegra,
     filtroSituacao,
+    filtroSomenteCredito,
+    creditosPorMat,
     ordenacao,
     ordemAsc,
     inadimplenciaMap,
@@ -153,13 +221,15 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
       atualizadoEm: new Date().toISOString(),
     });
     setEditandoNovo(true);
+    setCampoFocoInicial(null);
     setErroForm('');
     setModalAberto(true);
   };
 
-  const abrirEdicao = (assoc: Associado) => {
+  const abrirEdicao = (assoc: Associado, focoInicial?: CampoFocoFicha | null) => {
     setForm({ ...assoc, aliases: [...(assoc.aliases || [])] });
     setEditandoNovo(false);
+    setCampoFocoInicial(focoInicial || null);
     setErroForm('');
     setModalAberto(true);
   };
@@ -184,16 +254,37 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
         ? 'NOVO_2024'
         : 'ANTERIOR_2024'
       : '';
+    const regraFinal = form.regraAnuidade || regraCalc;
+
+    const nomeCivilOk =
+      form.nomeCivil.trim().length >= 4 && !/(?:\.{2,}|…)$/.test(form.nomeCivil.trim());
+    const emailOk = Boolean(form.email && form.email.includes('@'));
+    const filiacaoConfirmada = Boolean(form.dataFiliacaoConfirmada) && Boolean(anoCalc) && Boolean(regraFinal);
+    const dadosEssenciaisOk = filiacaoConfirmada && nomeCivilOk && emailOk;
 
     salvarAssociado(
       {
         ...form,
         anoFiliacao: anoCalc ?? null,
-        regraAnuidade: form.regraAnuidade || regraCalc,
+        regraAnuidade: regraFinal,
+        filiacaoProvisoria: form.filiacaoProvisoria ? !filiacaoConfirmada : false,
+        dadosIncompletos: form.dadosIncompletos ? !dadosEssenciaisOk : false,
+        pendenciasCadastro: dadosEssenciaisOk ? '' : form.pendenciasCadastro,
       },
       editandoNovo
     );
     setModalAberto(false);
+  };
+
+  const handleExportarPendenciasCSV = () => {
+    const csv = gerarPendenciasCadastroCSV(state.associados, state.anuidades, state.creditos || []);
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `pendencias_cadastro_${hoje.replace(/-/g, '')}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
   };
 
   const exportarCSV = () => {
@@ -291,126 +382,158 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
       </div>
 
       {aba === 'pendencias' ? (
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-5">
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">
-                Sem data de filiação ({pendencias.semDataFiliacao.length})
-              </h2>
-              <span className="text-xs text-amber-700 font-medium">Não geram anuidade</span>
+        <div className="space-y-4">
+          <div className="bg-white border border-slate-200 rounded-lg p-4 flex flex-wrap items-center justify-between gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div className="flex items-center gap-1.5 flex-wrap">
+                {(['TODAS', 'CRÍTICA', 'ALTA', 'MÉDIA', 'BAIXA'] as const).map((grav) => (
+                  <button
+                    key={grav}
+                    type="button"
+                    onClick={() => setFiltroGravidade(grav)}
+                    className={`px-2.5 py-1 text-xs font-medium rounded border transition-colors ${
+                      filtroGravidade === grav
+                        ? 'bg-[#0F2744] text-white border-[#0F2744]'
+                        : 'bg-white text-slate-700 border-slate-300 hover:bg-slate-50'
+                    }`}
+                  >
+                    {grav === 'TODAS' ? `Todas (${pendenciasLista.length})` : grav}
+                  </button>
+                ))}
+              </div>
+              <label className="inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={filtroSomenteCriadaPagamento}
+                  onChange={(e) => setFiltroSomenteCriadaPagamento(e.target.checked)}
+                />
+                Somente ficha criada a partir de pagamento
+              </label>
             </div>
-            {pendencias.semDataFiliacao.length === 0 ? (
-              <p className="text-xs text-slate-500">Nenhuma pendência nesta categoria.</p>
-            ) : (
-              <ul className="divide-y divide-slate-100 text-sm">
-                {pendencias.semDataFiliacao.map((a) => (
-                  <li key={a.matricula} className="py-2 flex items-center justify-between gap-3">
-                    <div>
-                      <span className="font-mono-num text-xs text-slate-500 mr-2">
-                        {a.matricula}
-                      </span>
-                      <span className="font-medium text-slate-900">{a.nomeLiterario}</span>
-                    </div>
-                    {podeEscrever && (
-                      <button
-                        type="button"
-                        onClick={() => abrirEdicao(a)}
-                        className="text-xs font-medium text-[#0F2744] hover:underline whitespace-nowrap"
-                      >
-                        Informar data
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
 
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">
-                Sem e-mail cadastrado ({pendencias.semEmail.length})
-              </h2>
-              <span className="text-xs text-slate-500">Cobrança via WhatsApp</span>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={handleExportarPendenciasCSV}
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-slate-700 bg-white border border-slate-300 rounded-md hover:bg-slate-50 whitespace-nowrap"
+              >
+                <Download className="w-3.5 h-3.5" />
+                Exportar CSV
+              </button>
+              <button
+                type="button"
+                onClick={() =>
+                  gerarPendenciasCadastroPDF(
+                    pendenciasFiltradas,
+                    state.configEntidade,
+                    usuarioAtualLabel
+                  )
+                }
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-[#0F2744] bg-slate-100 border border-slate-300 rounded-md hover:bg-slate-200 whitespace-nowrap"
+              >
+                <FileText className="w-3.5 h-3.5" />
+                PDF Diretoria (LGPD)
+              </button>
             </div>
-            {pendencias.semEmail.length === 0 ? (
-              <p className="text-xs text-slate-500">Todos os associados ativos possuem e-mail.</p>
-            ) : (
-              <ul className="divide-y divide-slate-100 text-sm">
-                {pendencias.semEmail.map((a) => (
-                  <li key={a.matricula} className="py-2 flex items-center justify-between gap-3">
-                    <div>
-                      <span className="font-mono-num text-xs text-slate-500 mr-2">
-                        {a.matricula}
-                      </span>
-                      <span className="font-medium text-slate-900">{a.nomeLiterario}</span>
-                    </div>
-                    {podeEscrever && (
-                      <button
-                        type="button"
-                        onClick={() => abrirEdicao(a)}
-                        className="text-xs font-medium text-[#0F2744] hover:underline whitespace-nowrap"
-                      >
-                        Cadastrar e-mail
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
           </div>
 
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-            <h2 className="text-sm font-semibold text-slate-900">
-              Status "A confirmar" ({pendencias.statusConfirmar.length})
-            </h2>
-            {pendencias.statusConfirmar.length === 0 ? (
-              <p className="text-xs text-slate-500">Nenhum associado com status a confirmar.</p>
-            ) : (
-              <ul className="divide-y divide-slate-100 text-sm">
-                {pendencias.statusConfirmar.map((a) => (
-                  <li key={a.matricula} className="py-2 flex items-center justify-between gap-3">
-                    <div>
-                      <span className="font-mono-num text-xs text-slate-500 mr-2">
-                        {a.matricula}
-                      </span>
-                      <span className="font-medium text-slate-900">{a.nomeLiterario}</span>
-                      {a.observacoes && (
-                        <p className="text-xs text-slate-500">{a.observacoes}</p>
-                      )}
-                    </div>
-                    {podeEscrever && (
-                      <button
-                        type="button"
-                        onClick={() => abrirEdicao(a)}
-                        className="text-xs font-medium text-[#0F2744] hover:underline whitespace-nowrap"
-                      >
-                        Atualizar status
-                      </button>
-                    )}
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-
-          <div className="bg-white border border-slate-200 rounded-lg p-5 space-y-3">
-            <div className="flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-slate-900">
-                Vínculos de nomes pendentes ({pendencias.vinculosAbertos.length})
-              </h2>
+          {vinculosAbertos.length > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-lg px-4 py-3 flex items-center justify-between gap-3 text-xs">
+              <span className="text-amber-950">
+                <strong>{vinculosAbertos.length}</strong> vínculo(s) de nome pendente(s) nas
+                planilhas históricas aguardam confirmação na conciliação.
+              </span>
               <button
                 type="button"
                 onClick={onIrParaVinculos}
-                className="text-xs font-medium text-[#0F2744] hover:underline whitespace-nowrap"
+                className="font-semibold text-[#0F2744] hover:underline whitespace-nowrap shrink-0"
               >
                 Abrir fila de conciliação →
               </button>
             </div>
-            <p className="text-xs text-slate-600 leading-relaxed">
-              Nomes abreviados ou literários das planilhas históricas de anuidades (2024–2026) que
-              precisam de confirmação antes de vincular os pagamentos à matrícula oficial.
-            </p>
+          )}
+
+          <div className="bg-white border border-slate-200 rounded-lg overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left border-collapse text-sm">
+                <thead>
+                  <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-600 uppercase">
+                    <th className="py-2.5 px-4">Matrícula</th>
+                    <th className="py-2.5 px-4">Associado</th>
+                    <th className="py-2.5 px-4">Gravidade</th>
+                    <th className="py-2.5 px-4">Campos faltantes</th>
+                    <th className="py-2.5 px-4">Impacto</th>
+                    <th className="py-2.5 px-4 text-right">Crédito pendente</th>
+                    <th className="py-2.5 px-4 text-right">Ação</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {pendenciasFiltradas.length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="py-8 text-center text-slate-500 text-sm">
+                        Nenhuma pendência cadastral encontrada para os filtros aplicados.
+                      </td>
+                    </tr>
+                  ) : (
+                    pendenciasFiltradas.map(({ associado, avaliacao }) => (
+                      <tr key={associado.matricula} className="hover:bg-slate-50/70">
+                        <td className="py-2.5 px-4 font-mono-num text-xs font-medium text-slate-700 whitespace-nowrap">
+                          {associado.matricula}
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <div className="font-medium text-slate-900">{associado.nomeLiterario}</div>
+                          <div className="text-xs text-slate-500">
+                            {associado.nomeCivil}
+                            {avaliacao.criadaPorPagamento ? ' · Ficha criada de pagamento' : ''}
+                          </div>
+                        </td>
+                        <td className="py-2.5 px-4 whitespace-nowrap text-xs font-bold">
+                          <span
+                            className={
+                              avaliacao.gravidade === 'CRÍTICA'
+                                ? 'text-[#B91C1C]'
+                                : avaliacao.gravidade === 'ALTA'
+                                ? 'text-[#B45309]'
+                                : avaliacao.gravidade === 'MÉDIA'
+                                ? 'text-[#0F2744]'
+                                : 'text-slate-600'
+                            }
+                          >
+                            {avaliacao.gravidade}
+                          </span>
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-slate-700">
+                          {avaliacao.campos.join(', ')}
+                        </td>
+                        <td className="py-2.5 px-4 text-xs text-slate-600">
+                          {avaliacao.impactos.join(' · ')}
+                        </td>
+                        <td className="py-2.5 px-4 text-right font-mono-num text-xs font-semibold whitespace-nowrap">
+                          {avaliacao.creditoPendenteCentavos > 0 ? (
+                            <span className="text-[#0F2744]">
+                              {formatBRL(avaliacao.creditoPendenteCentavos)}
+                            </span>
+                          ) : (
+                            <span className="text-slate-400">—</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-4 text-right whitespace-nowrap">
+                          {podeEscrever && (
+                            <button
+                              type="button"
+                              onClick={() => abrirEdicao(associado, avaliacao.campoPrioritario)}
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-xs font-semibold text-white bg-[#0F2744] rounded hover:bg-[#193B63] whitespace-nowrap"
+                            >
+                              Completar ficha
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       ) : (
@@ -491,6 +614,18 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
               <option value="adimplente">Adimplente</option>
               <option value="inadimplente">Inadimplente</option>
             </select>
+
+            <label className="lg:col-span-6 inline-flex items-center gap-2 text-xs text-slate-700 cursor-pointer pt-1">
+              <input
+                type="checkbox"
+                checked={filtroSomenteCredito}
+                onChange={(e) => {
+                  setFiltroSomenteCredito(e.target.checked);
+                  setPagina(1);
+                }}
+              />
+              Somente associados com crédito pendente ({creditosPorMat.size})
+            </label>
           </div>
 
           {/* Tabela */}
@@ -591,6 +726,11 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                                 {inad ? 'Inadimplente' : 'Adimplente'}
                               </span>
                             </div>
+                            {(creditosPorMat.get(a.matricula) ?? 0) > 0 && (
+                              <div className="text-[11px] font-semibold text-[#0F2744] mt-0.5 font-mono-num">
+                                Crédito: {formatBRL(creditosPorMat.get(a.matricula) ?? 0)}
+                              </div>
+                            )}
                           </td>
                           <td className="py-2.5 px-4">
                             <div className="flex items-center justify-end gap-2">
@@ -685,6 +825,13 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                 </div>
               )}
 
+              {(form.dadosIncompletos || form.filiacaoProvisoria) && (
+                <div className="p-3 text-xs text-amber-950 bg-amber-50 border border-amber-200 rounded-md">
+                  <strong>Ficha com dados provisórios/incompletos:</strong> confirme a data de
+                  filiação abaixo e preencha nome civil completo e e-mail para remover a marcação.
+                </div>
+              )}
+
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
                 <div>
                   <label htmlFor="assoc-mat" className="block text-xs font-medium text-slate-700 mb-1">
@@ -704,6 +851,7 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                     Nome civil *
                   </label>
                   <input
+                    ref={nomeCivilRef}
                     id="assoc-civil"
                     type="text"
                     value={form.nomeCivil}
@@ -731,6 +879,7 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                     Aniversário (DD/MM)
                   </label>
                   <input
+                    ref={aniversarioRef}
                     id="assoc-aniv"
                     type="text"
                     placeholder="16/12"
@@ -747,6 +896,7 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                     Data de filiação
                   </label>
                   <input
+                    ref={dataFiliacaoRef}
                     id="assoc-datafil"
                     type="date"
                     value={form.dataFiliacao}
@@ -789,6 +939,7 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                     Regra de anuidade
                   </label>
                   <select
+                    ref={regraRef}
                     id="assoc-regra"
                     value={form.regraAnuidade}
                     onChange={(e) =>
@@ -802,6 +953,33 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                   </select>
                 </div>
               </div>
+
+              <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-md px-3 py-2 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={Boolean(form.dataFiliacaoConfirmada)}
+                  onChange={(e) =>
+                    setForm({ ...form, dataFiliacaoConfirmada: e.target.checked })
+                  }
+                />
+                <span>
+                  Data de filiação confirmada pela secretaria (necessário para concluir ficha
+                  provisória e liberar cobrança regular)
+                </span>
+              </label>
+
+              {form.regraAnuidade === 'NOVO_2024' && (
+                <label className="flex items-center gap-2 text-xs text-slate-700 bg-slate-50 border border-slate-200 rounded-md px-3 py-2">
+                  <input
+                    type="checkbox"
+                    checked={Boolean(form.renunciaIsencao1oAno)}
+                    onChange={(e) =>
+                      setForm({ ...form, renunciaIsencao1oAno: e.target.checked })
+                    }
+                  />
+                  <span>Optou por pagar o 1º ano (a isenção é opcional)</span>
+                </label>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
@@ -826,6 +1004,7 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                     Status cadastral
                   </label>
                   <select
+                    ref={statusRef}
                     id="assoc-status"
                     value={form.status}
                     onChange={(e) =>
@@ -870,6 +1049,7 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                     E-mail
                   </label>
                   <input
+                    ref={emailRef}
                     id="assoc-email"
                     type="email"
                     value={form.email}
@@ -882,6 +1062,7 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                     Telefone / WhatsApp
                   </label>
                   <input
+                    ref={telefoneRef}
                     id="assoc-tel"
                     type="text"
                     value={form.telefone}
@@ -909,6 +1090,7 @@ export const AssociadosView: React.FC<AssociadosViewProps> = ({
                   Endereço
                 </label>
                 <input
+                  ref={enderecoRef}
                   id="assoc-end"
                   type="text"
                   value={form.endereco}

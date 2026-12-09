@@ -5,9 +5,12 @@ import {
   calcularAnuidadeParaAssociado,
   calcularDemonstrativoMensal,
   calcularStatusAnuidade,
+  exerciciosComAnuidadesPendentes,
   gerarParcelasComResiduo,
   gerarPreviaLoteAnuidades,
   isAssociadoInadimplente,
+  MOTIVO_ISENCAO_1O_ANO,
+  MOTIVO_ISENCAO_1O_ANO_RENUNCIADA,
 } from './anuidadeRules';
 import { formatBRL, maskCPF, parseValorBR } from './formatters';
 import { Anuidade, Associado, ConfigExercicio } from './types';
@@ -282,3 +285,77 @@ test('Demonstrativo mensal fecha diferença zero quando transferências ocorrem 
   assert.equal(dre.saldoFinalMes[0], 535058);
   assert.equal(dre.diferencaMes[0], 0);
 });
+
+test('Isenção do 1º ano é opcional: com renunciaIsencao1oAno gera R$ 300,00; sem a flag gera R$ 0,00; 2º ano segue 50%', () => {
+  const base = makeAssociado({
+    matricula: 'UBE-0200',
+    anoFiliacao: 2026,
+    dataFiliacao: '2026-02-10',
+    regraAnuidade: 'NOVO_2024',
+  });
+
+  const semRenuncia = calcularAnuidadeParaAssociado(base, makeConfig(2026), '2026-02-15');
+  assert.equal(semRenuncia.elegivel, true);
+  assert.equal(semRenuncia.anuidade?.valorDevido, 0);
+  assert.equal(semRenuncia.anuidade?.percentualDesconto, 100);
+  assert.equal(semRenuncia.anuidade?.motivoDesconto, MOTIVO_ISENCAO_1O_ANO);
+  assert.equal(semRenuncia.anuidade?.status, 'Isento');
+
+  const comRenuncia = calcularAnuidadeParaAssociado(
+    { ...base, renunciaIsencao1oAno: true },
+    makeConfig(2026),
+    '2026-02-15'
+  );
+  assert.equal(comRenuncia.elegivel, true);
+  assert.equal(comRenuncia.anuidade?.valorDevido, 30000);
+  assert.equal(comRenuncia.anuidade?.percentualDesconto, 0);
+  assert.equal(comRenuncia.anuidade?.motivoDesconto, MOTIVO_ISENCAO_1O_ANO_RENUNCIADA);
+  assert.equal(comRenuncia.anuidade?.status, 'Em aberto');
+
+  // 2º ano continua com 50% mesmo se renunciou no 1º ano
+  const segundoAno = calcularAnuidadeParaAssociado(
+    { ...base, renunciaIsencao1oAno: true },
+    makeConfig(2027),
+    '2027-02-15'
+  );
+  assert.equal(segundoAno.anuidade?.percentualDesconto, 50);
+  assert.equal(segundoAno.anuidade?.valorDevido, 15000);
+});
+
+test('exerciciosComAnuidadesPendentes detecta 2026 faltando, zera após gerar e aponta 2027 na virada do ano', () => {
+  const assoc = makeAssociado({
+    matricula: 'UBE-0018',
+    anoFiliacao: 2018,
+    dataFiliacao: '2018-01-10',
+    regraAnuidade: 'ANTERIOR_2024',
+  });
+
+  const an2024 = calcularAnuidadeParaAssociado(assoc, makeConfig(2024), '2024-02-01').anuidade!;
+  const an2025 = calcularAnuidadeParaAssociado(assoc, makeConfig(2025), '2025-02-01').anuidade!;
+
+  const pendentes2026 = exerciciosComAnuidadesPendentes(
+    [assoc],
+    [an2024, an2025],
+    makeConfig,
+    '2026-12-09'
+  );
+  assert.deepEqual(pendentes2026, [{ ano: 2026, quantidade: 1 }]);
+
+  const an2026 = calcularAnuidadeParaAssociado(assoc, makeConfig(2026), '2026-12-09').anuidade!;
+  const aposGerar2026 = exerciciosComAnuidadesPendentes(
+    [assoc],
+    [an2024, an2025, an2026],
+    makeConfig,
+    '2026-12-09'
+  );
+  assert.deepEqual(aposGerar2026, []);
+
+  const virada2027 = exerciciosComAnuidadesPendentes(
+    [assoc],
+    [an2024, an2025, an2026],
+    makeConfig,
+    '2027-01-02'
+  );
+  assert.deepEqual(virada2027, [{ ano: 2027, quantidade: 1 }]);
+});
+
